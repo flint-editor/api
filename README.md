@@ -26,8 +26,14 @@ HTTP and GraphQL today; gRPC is planned in this same extension.
 - **The Response view** (beside the editor): the status, time and size, then **Body** (JSON
   indented and colored), **Headers**, **Raw**, **Request** (what was sent, and the same as a curl
   command) and **History** (the last 10 responses of the request, while flint runs).
-- **Environments and variables**: `{{name}}` in the URL, headers, body and auth is filled from
-  the environment in use. A request with a variable that has no value says so and is not sent.
+- **Environments and variables**: `{{name}}` in the URL, headers, body, auth and a GraphQL
+  request's variables is filled from the environment in use. A request with a variable that has
+  no value says so and is not sent.
+- **The environment switcher** is the same for every kind of request: a dropdown in the request's
+  tab, an item in the status bar while a request's tab or file is in front (a click asks which),
+  the sidebar's rows, the line above a request open as text, and **API: Switch Environment**. The
+  choice is the project's, kept in flint's state folder (not in a project file) across restarts,
+  and takes effect at once: the values shown, the warnings and the next Send.
 - **GraphQL requests** (`NAME.graphql`): the endpoint, headers, auth and variables of any
   request, with the query and a JSON block of its variables. **Load Schema** asks the endpoint
   for its schema (the introspection query, with the request's headers and auth) and keeps it per
@@ -63,7 +69,8 @@ Refresh.
 ## Requirements
 
 - flint with extension protocol 1.1: tree, form and doc views, views in the panel bar
-  (`place = rail`), quick input, code lens, completion, progress and secrets.
+  (`place = rail`), quick input, code lens, completion, status items, context keys,
+  progress and secrets.
 - macOS on Apple silicon, Linux x86-64 or Windows x64 (the targets the manifest names).
 
 What it asks for (`[needs]`): read the documents you have open (a request open as text is sent

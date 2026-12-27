@@ -57,11 +57,13 @@ type app struct {
 	current flintext.View // the request tab on screen, 0 for none
 	docs    map[flintext.Doc]string
 
-	flights map[string]*flight
-	schemas map[string]*schemaEntry // GraphQL schemas by endpoint URL
-	hist    map[string][]*exchange  // newest first
-	shown   *exchange
-	part    string
+	flights            map[string]*flight
+	schemas            map[string]*schemaEntry // GraphQL schemas by endpoint URL
+	envSig             string                  // the environments as the tabs last showed them
+	tabKey, statusText string                  // the context key and the status item as they were last sent
+	hist               map[string][]*exchange  // newest first
+	shown              *exchange
+	part               string
 
 	quick   *quickState
 	rescan  *time.Timer
@@ -73,7 +75,8 @@ func main() {
 		hist: map[string][]*exchange{}, part: "body"}
 	err := flintext.RunWith([]string{flintext.FeatureCommandArgs, flintext.FeatureViewTree, flintext.FeatureViewForm,
 		flintext.FeatureViewDoc, flintext.FeatureQuickInput, flintext.FeatureNotify, flintext.FeatureProgress,
-		flintext.FeatureSecrets, flintext.FeatureCodeLens, flintext.FeatureWorkspaceWatch, flintext.FeatureComplete}, a)
+		flintext.FeatureSecrets, flintext.FeatureCodeLens, flintext.FeatureWorkspaceWatch, flintext.FeatureComplete,
+		flintext.FeatureStatusItems, flintext.FeatureContextKeys}, a)
 	if err != nil {
 		os.Exit(1)
 	}
@@ -328,6 +331,21 @@ func (a *app) scan() {
 		a.active = ""
 	}
 	a.showSidebar()
+	a.showStatus()
+	// an environment added, removed or changed shows in every tab: its switcher, the values
+	sig := a.active
+	for _, e := range a.envs {
+		sig += "\x00" + e.Name
+		for _, v := range e.Vars {
+			sig += "\x01" + v.Name + "=" + v.Value
+		}
+	}
+	if sig != a.envSig {
+		a.envSig = sig
+		for _, t := range a.tabs {
+			a.showForm(t, "")
+		}
+	}
 }
 
 // env is the environment in use, or nil.
@@ -392,6 +410,7 @@ func (a *app) useEnvironment(name string) {
 		a.fail("There is no environment " + name + " in .flint/api/environments/")
 	}
 	a.saveActive()
+	a.showStatus()
 	a.listed = ""
 	a.showSidebar()
 	for _, t := range a.tabs {

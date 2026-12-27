@@ -126,24 +126,20 @@ func (a *app) showForm(t *tab, editing string) {
 	if sending {
 		send = field("send", "button", 1, 2, "Cancel")
 	}
+	url.Weight = 6
 	fields := []*formField{
 		val(field("method", "select", 1, 2, "Method"), r.Method).Options(methods...),
-		url, send,
+		url, a.envField(t), send,
 	}
 	secs := sections
 	if r.Kind == KindGraphQL {
-		url.Weight = 10
+		url.Weight = 8
 		url.Placeholder("https://example.com/graphql, with {{variables}}")
 		fields = fields[1:]
 		secs = gqlSections
 	}
 
 	info := a.rel(t.path) + " · a plain text file in the project"
-	if a.active != "" {
-		info += " · environment: " + a.active
-	} else {
-		info += " · no environment"
-	}
 	fields = append(fields, field("info", "label", 2, 12, info))
 	if t.problem != "" {
 		fields = append(fields, field("problem", "label", 3, 12, "").Msg("error", t.problem))
@@ -296,12 +292,14 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 		} else if a.current == t.view {
 			a.current = 0
 		}
+		a.showStatus()
 		a.showBuilder(true)
 	case "closed":
 		delete(a.tabs, t.view)
 		if a.current == t.view {
 			a.current = 0
 		}
+		a.showStatus()
 		a.showBuilder(true)
 	case "submit":
 		if ev.Key == "url" {
@@ -324,6 +322,15 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 		v := string(ev.Body)
 		r := t.req
 		switch ev.Key {
+		case "env":
+			// the environment is the project's, not the request's: nothing to write to the file
+			if v == noEnvironment {
+				v = ""
+			}
+			if v != a.active {
+				a.useEnvironment(v)
+			}
+			return
 		case "method":
 			r.Method = v
 		case "url":
@@ -402,5 +409,57 @@ func (a *app) reloadTabs() {
 		}
 		a.showForm(t, "")
 		a.showBuilder(false)
+	}
+}
+
+const noEnvironment = "No environment"
+
+// envField is the environment switcher every kind of request tab has: the environment in use,
+// the others and "No environment". The choice is the project's (see useEnvironment).
+func (a *app) envField(t *tab) *formField {
+	opts := []string{}
+	for _, e := range a.envs {
+		opts = append(opts, e.Name)
+	}
+	opts = append(opts, noEnvironment)
+	v := a.active
+	if v == "" {
+		v = noEnvironment
+	}
+	return newField("env", "select", 1, 2, "Environment").Value(t.seq["env"], v).Options(opts...)
+}
+
+// showStatus keeps the status bar's item: the environment in use, shown while a request's tab or
+// a file under .flint/api/ is in front; a click asks for another.
+func (a *app) showStatus() {
+	if !a.ext.Has(flintext.FeatureStatusItems) {
+		return
+	}
+	if a.ext.Has(flintext.FeatureContextKeys) {
+		tab := "false"
+		if a.current != 0 {
+			tab = "true"
+		}
+		if tab != a.tabKey {
+			a.tabKey = tab
+			a.ext.SetContext("tab", tab)
+		}
+	}
+	text := "$(sliders) " + a.active
+	if a.active == "" {
+		text = "$(sliders) " + noEnvironment
+	}
+	if text == a.statusText {
+		return
+	}
+	a.statusText = text
+	err := a.ext.SetStatusItem(flintext.StatusItem{
+		Name: "environment", Align: "right", Priority: 50, Text: text,
+		Tooltip: "API Client: the environment that fills {{variables}}. Click for another.",
+		Command: "switch_environment", Color: "fg",
+		When: "(activeTab == view && api.tab) || (activeTab == doc && resourcePath =~ '*/.flint/api/*')",
+	})
+	if err != nil {
+		a.ext.Logf("status item: %v", err)
 	}
 }

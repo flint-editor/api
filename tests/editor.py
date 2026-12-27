@@ -174,6 +174,18 @@ class Harness(unittest.TestCase):
     def click(self, line):
         return 'click %d %d' % self.xy(line)
 
+    def choose(self, line, n):
+        """Clicks that open a select and take its option n (from 0)."""
+        x, y = map(int, line.split(' at=')[1].split(' ')[0].split(','))
+        h = int(line.split(' size=')[1].split(' ')[0].split('x')[1])
+        return ['click %d %d' % self.xy(line), 'wait 200', f'click {x + 40} {y + h + 23 + 32 * n}', 'wait 500']
+
+    @staticmethod
+    def status(out):
+        """The status bar's environment item as print-status has it: its text, and whether it shows."""
+        l = [l for l in out if ' item=environment ' in l][-1]
+        return l.split(' text=$(sliders) ')[1].split(' tooltip=')[0], ' shown=1 ' in l
+
     def shot(self, name):
         if not SHOTS:
             return []
@@ -205,7 +217,7 @@ class Editor(Harness):
 
     def test_a_request_opens_in_a_tab_of_fields(self):
         view, f = self.form()
-        self.assertEqual(list(f)[:9], ['method', 'url', 'send', 'info', 'sec.params', 'sec.headers', 'sec.body', 'sec.auth', 'sec.settings'])
+        self.assertEqual(list(f)[:10], ['method', 'url', 'env', 'send', 'info', 'sec.params', 'sec.headers', 'sec.body', 'sec.auth', 'sec.settings'])
         self.assertTrue(f['method'].endswith(' value=GET'), f['method'])
         self.assertTrue(f['url'].endswith(' value={{base}}/v2/users/{{id}}?expand=team'), f['url'])
         self.assertNotIn('msg=', f['url'])
@@ -309,6 +321,39 @@ class Editor(Harness):
         self.assertEqual(path.read_text(), '### List Invoices\nGET {{base}}/\n')
         self.assertTrue(any('kind=form place=tab' in l and 'title=GET List Invoices' in l for l in out), out)
         self.assertTrue(any('id=r:billing/list-invoices.http label=List Invoices desc=GET' in l for l in out), out)
+
+    def test_the_tab_has_the_environment_switcher(self):
+        view, f = self.form()
+        self.assertIn(' type=select ', f['env'])
+        self.assertIn(' value=local', f['env'])
+        acts = [*self.open_tab(), *self.choose(f['env'], 1)]
+        out = self.run_editor([*acts, f'print-form {view}', 'print-view requests', 'print-status', *self.shot('environment.ppm')])
+        f = {l.split(' ')[1]: l for l in out if l.startswith('field ')}
+        self.assertIn(' value=staging', f['env'])
+        self.assertTrue(any('label=staging desc=in use' in l for l in out), 'the sidebar follows')
+        self.assertEqual(self.status(out), ('staging', True))
+        self.assertEqual((self.state / 'environments').read_text(), f'{self.proj.as_posix()}\tstaging\n')
+        # it is the project's choice the next time flint starts, and what Send uses: staging has no
+        # value for its secret token, so nothing is sent
+        out = self.run_editor([*self.open_tab(), self.click(f['send']), 'wait 600', f'print-form {view}', 'print-status'])
+        self.assertEqual(self.status(out), ('staging', True))
+        self.assertEqual(Server.seen, [])
+        # "No environment" is the last option
+        self.run_editor([*self.open_tab(), *self.choose(f['env'], 2)])
+        self.assertEqual((self.state / 'environments').read_text().strip(), '')
+
+    def test_the_status_bar_shows_the_environment_of_a_request_in_front(self):
+        other = self.proj / 'notes.txt'
+        other.write_text('notes\n')
+        out = self.run_editor([f'open {other.as_posix()}', 'wait 300', 'print-status'])
+        self.assertEqual(self.status(out), ('local', False), 'not while another file is in front')
+        out = self.run_editor([f'open {self.get_user.as_posix()}', 'wait 300', 'print-status'])
+        self.assertEqual(self.status(out), ('local', True), 'a request open as text')
+        out = self.run_editor([*self.open_tab(), 'print-status'])
+        self.assertEqual(self.status(out), ('local', True), "a request's tab")
+        x, y, w, h = map(int, [l for l in out if ' item=environment ' in l][-1].split(' at=')[1].split(',')[:4])
+        out = self.run_editor([*self.open_tab(), f'click {x + w // 2} {y + h // 2}', 'wait 300', 'print-quick'])
+        self.assertTrue(any('staging' in l for l in out), 'a click asks which environment')
 
 
 if __name__ == '__main__':

@@ -215,6 +215,21 @@ class Builder(Harness):
         acts = self.steps(acts, ('open', 'query/teams'))
         self.assertEqual(self.ticked(acts), ['query/teams', 'query/teams/id', 'query/teams/name'])
 
+    def test_the_environment_switcher_fills_a_graphql_request(self):
+        (self.api / 'environments/staging.env').write_text(f'base = {self.base}\nid = 7\ntoken = xyz\n')
+        self.team.write_text(HEAD + '\nquery Team($id: ID!) {\n  team(id: $id) {\n    name\n  }\n}\n\n# @variables\n{"id": "{{id}}"}\n')
+        acts = self.open_tab(self.team)
+        _, f = self.fields(acts)
+        self.assertIn(' type=select ', f['env'])
+        self.assertIn(' value=local', f['env'])
+        out = self.run_editor([*acts, *self.choose(f['env'], 1), self.click(f['send']), 'wait 1000', 'print-status'])
+        self.assertEqual(self.status(out), ('staging', True))
+        self.assertEqual((Server.seen[-1]['auth'], Server.seen[-1]['variables']), ('Bearer xyz', {'id': '7'}))
+        # without an environment its variables have no value, and it is not sent
+        Server.seen.clear()
+        self.run_editor([*acts, *self.choose(f['env'], 2), self.click(f['send']), 'wait 800'])
+        self.assertEqual(Server.seen, [])
+
     def test_errors_are_shown_before_the_data(self):
         self.team.write_text(HEAD + '\nquery Team($id: ID!) {\n  team(id: $id) {\n    name\n  }\n}\n\n# @variables\n{"id": "boom"}\n')
         acts = self.open_tab(self.team)
