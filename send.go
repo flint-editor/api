@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -102,6 +103,14 @@ func Prepare(r *Request, lookup Lookup) (p *Prepared, missing []string, err erro
 		}
 	}
 	ctype := ""
+	var gqlErr error
+	if r.Kind == KindGraphQL {
+		p.Body, gqlErr = graphqlBody(r, sub)
+		ctype = "application/json"
+		if !has("Accept") {
+			p.Headers = append(p.Headers, KV{"Accept", "application/json"})
+		}
+	}
 	switch r.BodyType {
 	case BodyJSON:
 		p.Body, ctype = []byte(sub(r.Body)), "application/json"
@@ -125,12 +134,40 @@ func Prepare(r *Request, lookup Lookup) (p *Prepared, missing []string, err erro
 	if len(missing) > 0 {
 		return p, missing, nil
 	}
+	if gqlErr != nil {
+		return p, nil, gqlErr
+	}
 	u, perr := url.Parse(raw)
 	if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return p, nil, fmt.Errorf("%q is not an http:// or https:// URL with a host", raw)
 	}
 	p.URL = u.String()
 	return p, nil, nil
+}
+
+// graphqlBody is a GraphQL request's body: {"query", "variables", "operationName"}. Variables are
+// filled in the variables JSON (not in the query text) and then take their declared types.
+func graphqlBody(r *Request, sub func(string) string) ([]byte, error) {
+	if strings.TrimSpace(r.Query) == "" {
+		return nil, errors.New("the query is empty: tick a field in the builder, or write one")
+	}
+	doc, err := ParseQuery(r.Query)
+	if err != nil {
+		return nil, errors.New("the query does not parse: " + err.Error())
+	}
+	vars, err := ParseVars(sub(r.Variables))
+	if err != nil {
+		return nil, err
+	}
+	Coerce(vars, doc.Op)
+	body := map[string]any{"query": r.Query}
+	if len(vars.keys) > 0 {
+		body["variables"] = json.RawMessage(vars.compact())
+	}
+	if doc.Op != nil && doc.Op.Name != "" {
+		body["operationName"] = doc.Op.Name
+	}
+	return json.Marshal(body)
 }
 
 // Do sends it. ctx cancels it; the timeout covers the whole exchange, the body included.

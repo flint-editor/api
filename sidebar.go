@@ -52,7 +52,8 @@ func (a *app) showSidebar() {
 		Action("refresh", "refresh", flintext.WhereTitle, "Refresh").
 		Action("send", "arrow-up", flintext.WhereNode, "Send").
 		Action("text", "file", flintext.WhereNode, "Open as Text").
-		Action("secret", "pin", flintext.WhereNode, "Set a Secret's Value")
+		Action("secret", "pin", flintext.WhereNode, "Set a Secret's Value").
+		Action("reload", "refresh", flintext.WhereNode, "Load the Schema Again")
 	switch {
 	case a.root == "":
 		p.Message("").State("empty", "Open a folder to keep requests in it, as files under .flint/api/.")
@@ -107,6 +108,9 @@ func (a *app) tree(p *flintext.Patch) {
 			n.Desc(e.bad).Icon("dot", flintext.ViewError)
 		} else {
 			n.Desc(e.method).Icon("dot", methodColor(e.method))
+			if e.method == "GQL" {
+				n.Icon("dot", "c5")
+			}
 		}
 		kids[dir] = append(kids[dir], n)
 	}
@@ -142,7 +146,12 @@ func (a *app) tree(p *flintext.Patch) {
 			Command("use_environment", []byte("-")))
 	}
 	root := append(kids[""], flintext.NewNode("envs", "Environments").WithKids(flintext.KidsOpen).Icon("gear", ""))
+	if b := a.builderNode(); b != nil {
+		// the builder of the GraphQL request on screen comes first: it is what is being worked on
+		root = append([]*flintext.Node{b}, root...)
+	}
 	p.Kids(nil, root, false)
+	a.builderOps(p)
 	for _, dir := range order {
 		p.Kids([]byte("d:"+dir), kids[dir], false)
 	}
@@ -150,7 +159,7 @@ func (a *app) tree(p *flintext.Patch) {
 }
 
 func (a *app) sidebarEvent(ev flintext.RetainedEvent) {
-	if ev.Kind != "action" {
+	if a.builderEvent(ev) || ev.Kind != "action" {
 		return
 	}
 	id := string(ev.ID())
@@ -171,7 +180,7 @@ func (a *app) sidebarEvent(ev flintext.RetainedEvent) {
 				a.fail(err.Error())
 				return
 			}
-			req, err := ParseRequest(string(text))
+			req, err := ParseFile(p, string(text))
 			if err != nil {
 				a.fail(rel + ": " + err.Error())
 				return

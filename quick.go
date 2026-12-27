@@ -18,6 +18,7 @@ type quickState struct {
 	kind string // request, environment, use, secret-name, secret-value
 	env  string
 	name string
+	view flintext.View // gql-value: the request tab
 }
 
 func (a *app) ask(kind string, step *flintext.QuickStep) *quickState {
@@ -46,8 +47,8 @@ func (a *app) askNewRequest() {
 	if !a.needProject() {
 		return
 	}
-	a.ask("request", flintext.QuickInput("New Request").Placeholder("get user, or users/get user to put it in a collection").
-		Prompt("The request is saved as a .http file under .flint/api/"))
+	a.ask("request", flintext.QuickInput("New Request").Placeholder("get user, or users/get user to put it in a collection; invoices.graphql for GraphQL").
+		Prompt("The request is saved as a .http (or .graphql) file under .flint/api/"))
 }
 
 func (a *app) askNewEnvironment() {
@@ -170,6 +171,17 @@ func (a *app) QuickEvent(ext *flintext.Ext, ev flintext.QuickEvent) {
 		case strings.HasPrefix(id, "e:"):
 			a.useEnvironment(strings.TrimPrefix(id, "e:"))
 		}
+	case "gql-value":
+		if t := a.tabs[s.view]; t != nil {
+			switch {
+			case id == "none":
+				a.setVariable(t, s.name, "", "")
+			case strings.HasPrefix(id, "v:"):
+				a.setVariable(t, s.name, strings.TrimPrefix(id, "v:"), "")
+			default:
+				a.setVariable(t, s.name, ev.Text, "")
+			}
+		}
 	case "secret-name":
 		if id != "" {
 			a.askSecretValue(s.env, id)
@@ -206,7 +218,11 @@ func (a *app) newRequest(name string) {
 			dir = filepath.Join(dir, p)
 		}
 	}
-	path := filepath.Join(dir, slug(title)+".http")
+	ext := ".http"
+	if base, ok := strings.CutSuffix(title, ".graphql"); ok {
+		title, ext = strings.TrimSpace(base), ".graphql" // "invoices.graphql" is a GraphQL request
+	}
+	path := filepath.Join(dir, slug(title)+ext)
 	if _, err := os.Stat(path); err == nil {
 		a.ext.Toast(a.rel(path) + " exists: opening it")
 		a.openRequest(path)
@@ -217,6 +233,9 @@ func (a *app) newRequest(name string) {
 		url = "{{base}}/"
 	}
 	req := &Request{Kind: KindHTTP, Name: title, Method: "GET", URL: url, BodyType: BodyNone, Auth: Auth{Type: AuthNone}}
+	if ext == ".graphql" {
+		req.Kind, req.Method, req.URL = KindGraphQL, "POST", url+"graphql"
+	}
 	if err := writeFile(path, req.Format()); err != nil {
 		a.fail("The request was not saved: " + err.Error())
 		return

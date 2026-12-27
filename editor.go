@@ -25,10 +25,25 @@ type tab struct {
 	last    *exchange        // what the last Send came to
 	title   string
 	problem string // why the file cannot be read or written
+
+	// a GraphQL request
+	doc        *Document // the query as it last parsed: what the builder works on
+	queryErr   string    // why the text does not parse now
+	schema     *Schema
+	schemaInfo string          // where the schema came from, or why there is none
+	loading    bool            // the schema is being fetched
+	loaded     map[string]bool // the builder's nodes whose children the tree has
 }
 
-var sections = []struct{ key, title string }{
+type section struct{ key, title string }
+
+var sections = []section{
 	{"params", "Params"}, {"headers", "Headers"}, {"body", "Body"}, {"auth", "Auth"}, {"settings", "Settings"},
+}
+
+// a GraphQL request's parts
+var gqlSections = []section{
+	{"query", "Query"}, {"variables", "Variables"}, {"headers", "Headers"}, {"auth", "Auth"}, {"settings", "Settings"},
 }
 
 // openRequest opens a request file in its tab, or shows the tab it already has.
@@ -46,13 +61,18 @@ func (a *app) openRequest(path string) {
 		a.fail("Cannot open the request: " + err.Error())
 		return
 	}
-	req, perr := ParseRequest(string(text))
+	req, perr := ParseFile(path, string(text))
 	t := &tab{path: path, req: req, written: string(text), section: "params", seq: map[string]int64{}}
 	if perr != nil {
 		t.problem = perr.Error() + ": fill in the URL, or open the file as text"
 	}
 	if req.BodyType != BodyNone && req.BodyType != "" {
 		t.section = "body"
+	}
+	if req.Kind == KindGraphQL {
+		t.section, t.loaded = "query", map[string]bool{}
+		a.parseQuery(t)
+		a.loadSchema(t, false)
 	}
 	t.title = a.tabTitle(t)
 	view, err := a.ext.TabView("form", t.title)
@@ -64,6 +84,7 @@ func (a *app) openRequest(path string) {
 	a.tabs[view] = t
 	a.current = view
 	a.showForm(t, "")
+	a.showBuilder(true)
 }
 
 func (a *app) rel(path string) string {
@@ -77,6 +98,9 @@ func (a *app) tabTitle(t *tab) string {
 	name := t.req.Name
 	if name == "" {
 		name = strings.TrimSuffix(filepath.Base(t.path), filepath.Ext(t.path))
+	}
+	if t.req.Kind == KindGraphQL {
+		return "GQL " + name
 	}
 	return t.req.Method + " " + name
 }
@@ -106,6 +130,13 @@ func (a *app) showForm(t *tab, editing string) {
 		val(field("method", "select", 1, 2, "Method"), r.Method).Options(methods...),
 		url, send,
 	}
+	secs := sections
+	if r.Kind == KindGraphQL {
+		url.Weight = 10
+		url.Placeholder("https://example.com/graphql, with {{variables}}")
+		fields = fields[1:]
+		secs = gqlSections
+	}
 
 	info := a.rel(t.path) + " · a plain text file in the project"
 	if a.active != "" {
@@ -119,7 +150,10 @@ func (a *app) showForm(t *tab, editing string) {
 	}
 
 	counts := map[string]int{"params": countLines(QueryLines(r.URL)), "headers": len(r.HeaderList())}
-	for _, s := range sections {
+	if t.doc != nil && t.doc.Op != nil {
+		counts["variables"] = len(t.doc.Op.Vars)
+	}
+	for _, s := range secs {
 		title := s.title
 		if n := counts[s.key]; n > 0 {
 			title = fmt.Sprintf("%s (%d)", title, n)
@@ -138,6 +172,8 @@ func (a *app) showForm(t *tab, editing string) {
 	fields = append(fields, field("text", "button", 4, 2, "Open as Text"))
 
 	switch t.section {
+	case "query", "variables":
+		fields = append(fields, a.gqlFields(t, val)...)
 	case "headers":
 		fields = append(fields, val(field("headers", "area", 5, 12, "Headers: Name: value, one a line; a line starting with # is off"), r.Headers).
 			Placeholder("Accept: application/json").Lines(8))
@@ -194,7 +230,7 @@ func (a *app) showForm(t *tab, editing string) {
 	}
 
 	if vars := a.varsLine(r); vars != "" {
-		fields = append(fields, field("vars", "label", 7, 12, vars))
+		fields = append(fields, field("vars", "label", 190, 12, vars))
 	}
 	status := "Not sent yet. The response shows in the Response view."
 	sev := ""
@@ -206,9 +242,9 @@ func (a *app) showForm(t *tab, editing string) {
 	case t.last != nil:
 		status = t.last.summary() + " · " + t.last.resp.At.Format("15:04:05") + " · in the Response view"
 	}
-	st := field("status", "label", 8, 12, status)
+	st := field("status", "label", 191, 12, status)
 	if sev != "" {
-		st = field("status", "label", 8, 12, "").Msg(sev, status)
+		st = field("status", "label", 191, 12, "").Msg(sev, status)
 	}
 	fields = append(fields, st)
 
@@ -227,7 +263,7 @@ func (a *app) showForm(t *tab, editing string) {
 func (a *app) varsLine(r *Request) string {
 	env := a.env()
 	var parts []string
-	for _, n := range Refs(strings.Join([]string{r.URL, r.Headers, r.Body, r.Auth.Token, r.Auth.User, r.Auth.Password}, "\n")) {
+	for _, n := range Refs(varText(r)) {
 		if _, ok := dynamic(n); ok {
 			continue
 		}
@@ -260,11 +296,13 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 		} else if a.current == t.view {
 			a.current = 0
 		}
+		a.showBuilder(true)
 	case "closed":
 		delete(a.tabs, t.view)
 		if a.current == t.view {
 			a.current = 0
 		}
+		a.showBuilder(true)
 	case "submit":
 		if ev.Key == "url" {
 			a.send(t.path, t.req, false)
@@ -275,6 +313,8 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 			a.send(t.path, t.req, false)
 		case ev.Key == "text":
 			a.ext.Open(t.path, flintext.Pos{})
+		case ev.Key == "load":
+			a.loadSchema(t, true)
 		case strings.HasPrefix(ev.Key, "sec."):
 			t.section = strings.TrimPrefix(ev.Key, "sec.")
 			a.showForm(t, "")
@@ -310,11 +350,26 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 			r.Timeout, _ = strconv.Atoi(strings.TrimSpace(v))
 		case "redirects":
 			r.NoRedirects = v != "yes"
+		case "query":
+			r.Query = v
+			a.parseQuery(t)
+		case "variables":
+			r.Variables = v
 		default:
+			if name, ok := strings.CutPrefix(ev.Key, "var."); ok {
+				if v == noValue {
+					v = ""
+				}
+				a.setVariable(t, name, v, ev.Key)
+				return
+			}
 			return
 		}
 		a.save(t)
 		a.showForm(t, ev.Key)
+		if ev.Key == "query" || ev.Key == "variables" || ev.Key == "url" {
+			a.showBuilder(false)
+		}
 	}
 }
 
@@ -339,11 +394,13 @@ func (a *app) reloadTabs() {
 		if err != nil || string(text) == t.written {
 			continue
 		}
-		req, perr := ParseRequest(string(text))
+		req, perr := ParseFile(t.path, string(text))
 		t.req, t.written, t.problem = req, string(text), ""
+		a.parseQuery(t)
 		if perr != nil {
 			t.problem = perr.Error() + ": fill in the URL, or open the file as text"
 		}
 		a.showForm(t, "")
+		a.showBuilder(false)
 	}
 }

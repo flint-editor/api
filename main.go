@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -57,7 +58,8 @@ type app struct {
 	docs    map[flintext.Doc]string
 
 	flights map[string]*flight
-	hist    map[string][]*exchange // newest first
+	schemas map[string]*schemaEntry // GraphQL schemas by endpoint URL
+	hist    map[string][]*exchange  // newest first
 	shown   *exchange
 	part    string
 
@@ -67,11 +69,11 @@ type app struct {
 }
 
 func main() {
-	a := &app{tabs: map[flintext.View]*tab{}, docs: map[flintext.Doc]string{}, flights: map[string]*flight{},
+	a := &app{tabs: map[flintext.View]*tab{}, docs: map[flintext.Doc]string{}, flights: map[string]*flight{}, schemas: map[string]*schemaEntry{},
 		hist: map[string][]*exchange{}, part: "body"}
 	err := flintext.RunWith([]string{flintext.FeatureCommandArgs, flintext.FeatureViewTree, flintext.FeatureViewForm,
 		flintext.FeatureViewDoc, flintext.FeatureQuickInput, flintext.FeatureNotify, flintext.FeatureProgress,
-		flintext.FeatureSecrets, flintext.FeatureCodeLens, flintext.FeatureWorkspaceWatch}, a)
+		flintext.FeatureSecrets, flintext.FeatureCodeLens, flintext.FeatureWorkspaceWatch, flintext.FeatureComplete}, a)
 	if err != nil {
 		os.Exit(1)
 	}
@@ -147,6 +149,12 @@ func (a *app) Invoke(ext *flintext.Ext, inv flintext.Invocation) {
 		} else {
 			a.ext.Toast("Open a request first")
 		}
+	case "load_schema":
+		if t := a.tabs[a.current]; t != nil && t.req.Kind == KindGraphQL {
+			a.loadSchema(t, true)
+		} else {
+			a.ext.Toast("Open a GraphQL request first")
+		}
 	case "refresh":
 		a.listed = ""
 		a.scan()
@@ -165,7 +173,7 @@ func (a *app) sendCommand(inv flintext.Invocation, curl bool) {
 			a.fail("Cannot read the request: " + err.Error())
 			return
 		}
-		req, err := ParseRequest(string(text))
+		req, err := ParseFile(path, string(text))
 		if err != nil {
 			a.fail(filepath.Base(path) + ": " + err.Error())
 			return
@@ -185,7 +193,7 @@ func (a *app) Event(ext *flintext.Ext, ev flintext.Event) {
 	defer a.mu.Unlock()
 	switch ev.Name {
 	case "opened":
-		if o, ok := flintext.ParseOpened(ev); ok && kindOf(o.Path) != "" {
+		if o, ok := flintext.ParseOpened(ev); ok && a.isRequestFile(o.Path) {
 			a.docs[o.Doc] = o.Path
 		}
 	case "closed":
@@ -227,7 +235,7 @@ func (a *app) CodeLenses(ext *flintext.Ext, q flintext.LinesRequest) []flintext.
 	if err != nil {
 		return nil
 	}
-	req, err := ParseRequest(string(text))
+	req, err := ParseFile(path, string(text))
 	if err != nil {
 		return nil
 	}
@@ -286,10 +294,13 @@ func (a *app) scan() {
 			e := &entry{path: p, rel: rel, name: strings.TrimSuffix(d.Name(), filepath.Ext(d.Name()))}
 			if text, err := os.ReadFile(p); err != nil {
 				e.bad = err.Error()
-			} else if req, err := ParseRequest(string(text)); err != nil {
+			} else if req, err := ParseFile(p, string(text)); err != nil {
 				e.bad = err.Error()
 			} else {
 				e.method = req.Method
+				if req.Kind == KindGraphQL {
+					e.method = "GQL"
+				}
 				if req.Name != "" {
 					e.name = req.Name
 				}
@@ -432,7 +443,7 @@ func (a *app) lookup(env *Env, secrets map[string]string, mask bool) Lookup {
 func (a *app) unresolved(r *Request) []string {
 	env := a.env()
 	var out []string
-	for _, n := range Refs(strings.Join([]string{r.URL, r.Headers, r.Body, r.Auth.Token, r.Auth.User, r.Auth.Password}, "\n")) {
+	for _, n := range Refs(varText(r)) {
 		if _, ok := dynamic(n); ok {
 			continue
 		}
@@ -441,6 +452,20 @@ func (a *app) unresolved(r *Request) []string {
 		}
 	}
 	return out
+}
+
+// varText is the parts of a request where {{variables}} are filled.
+func varText(r *Request) string {
+	return strings.Join([]string{r.URL, r.Headers, r.Body, r.Variables, r.Auth.Token, r.Auth.User, r.Auth.Password}, "\n")
+}
+
+// isRequestFile: a request file under the project's .flint/api/.
+func (a *app) isRequestFile(path string) bool {
+	if kindOf(path) == "" || a.root == "" {
+		return false
+	}
+	rel, err := filepath.Rel(a.root, path)
+	return err == nil && !strings.HasPrefix(rel, "..")
 }
 
 func braces(names []string) string {
@@ -469,7 +494,18 @@ func (a *app) send(path string, req *Request, curl bool) {
 	if name == "" {
 		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
-	x := &exchange{path: path, name: name}
+	x := &exchange{path: path, name: name, kind: req.Kind}
+	if req.Kind == KindGraphQL && !curl {
+		// what no server accepts is not sent: a subscription, an object field with nothing under it
+		doc, _ := ParseQuery(req.Query)
+		for _, p := range Problems(doc, a.schemaOf(path, req)) {
+			if p.Blocks {
+				x.err = errors.New("not sent: " + p.Text)
+				a.finish(x, nil, curl)
+				return
+			}
+		}
+	}
 	if miss := a.unresolved(req); len(miss) > 0 {
 		x.err = &missingError{names: miss, env: a.envName()}
 		a.finish(x, nil, curl)
@@ -488,19 +524,7 @@ func (a *app) send(path string, req *Request, curl bool) {
 	}
 	go func() {
 		defer cancel()
-		// the secrets the request uses, from the keychain (which may ask the user first)
-		secrets, missing := map[string]string{}, []string(nil)
-		for _, n := range Refs(strings.Join([]string{copyReq.URL, copyReq.Headers, copyReq.Body, copyReq.Auth.Token,
-			copyReq.Auth.User, copyReq.Auth.Password}, "\n")) {
-			if v, ok := env.Var(n); ok && v.Secret {
-				val, found, err := a.ext.SecretGetContext(ctx, secretKey(a.project, env.Name, n))
-				if err != nil || !found {
-					missing = append(missing, n)
-					continue
-				}
-				secrets[n] = string(val)
-			}
-		}
+		secrets, missing := a.secrets(ctx, env, &copyReq)
 		var resp *Response
 		var err error
 		shown, _, _ := Prepare(&copyReq, a.lookup(env, secrets, true))
@@ -522,6 +546,23 @@ func (a *app) send(path string, req *Request, curl bool) {
 		x.shown, x.resp, x.err = shown, resp, err
 		a.finish(x, fl, curl)
 	}()
+}
+
+// secrets is the values of the secrets a request uses, from the keychain (which may ask the user
+// first), and the names of those that have none. It is called without the lock held.
+func (a *app) secrets(ctx context.Context, env *Env, r *Request) (secrets map[string]string, missing []string) {
+	secrets = map[string]string{}
+	for _, n := range Refs(varText(r)) {
+		if v, ok := env.Var(n); ok && v.Secret {
+			val, found, err := a.ext.SecretGetContext(ctx, secretKey(a.project, env.Name, n))
+			if err != nil || !found {
+				missing = append(missing, n)
+				continue
+			}
+			secrets[n] = string(val)
+		}
+	}
+	return secrets, missing
 }
 
 // missingError is a request that was not sent because variables have no value.
@@ -570,7 +611,7 @@ func (a *app) finish(x *exchange, fl *flight, curl bool) {
 		}
 		a.hist[x.path] = h
 	}
-	if _, ok := x.err.(*missingError); ok || x.err != nil && x.err.Error() == "cancelled" {
+	if _, ok := x.err.(*missingError); ok || x.err != nil && (x.err.Error() == "cancelled" || strings.HasPrefix(x.err.Error(), "not sent: ")) {
 		if !shownIn {
 			a.fail(x.name + ": " + x.err.Error())
 		}

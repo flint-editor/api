@@ -13,14 +13,21 @@ import (
 
 // Request kinds, by file extension.
 const (
-	KindHTTP = "http"
+	KindHTTP    = "http"
+	KindGraphQL = "graphql"
 )
 
 // kindOf is the kind of request a file name holds, "" for a file that is not a request.
 func kindOf(name string) string {
-	switch strings.ToLower(filepath.Ext(name)) {
+	base := strings.ToLower(filepath.Base(name))
+	switch filepath.Ext(base) {
 	case ".http":
 		return KindHTTP
+	case ".graphql", ".gql":
+		if base == "schema.graphql" || strings.HasSuffix(base, ".schema.graphql") {
+			return "" // a schema beside the requests, not a request
+		}
+		return KindGraphQL
 	}
 	return ""
 }
@@ -64,6 +71,11 @@ type Request struct {
 	Timeout     int  // seconds; 0: the default
 	NoRedirects bool // "# @redirects off": the first response is shown, not followed
 	Line        int  // the request line's line in the file it was read from, from 1
+
+	// a GraphQL request (.graphql): the body is the query, then "# @variables" and a JSON object
+	Query      string
+	Variables  string
+	SchemaFile string // "# @schema PATH": a schema file in the project, instead of introspection
 }
 
 // KV is a name and a value (a header, a query parameter, a form field).
@@ -90,7 +102,29 @@ func inferBody(body string) string {
 	return BodyText
 }
 
-// ParseRequest reads a request file.
+// ParseFile reads a request file of the kind its name says.
+func ParseFile(name, text string) (*Request, error) {
+	r, err := ParseRequest(text)
+	if kindOf(name) != KindGraphQL {
+		return r, err
+	}
+	r.Kind, r.BodyType = KindGraphQL, BodyNone
+	if r.Method == "" || r.Method == "GET" {
+		r.Method = "POST" // a URL alone: a GraphQL request is a POST
+	}
+	query, vars := r.Body, ""
+	lines := strings.Split(r.Body, "\n")
+	for i, l := range lines {
+		if t := strings.TrimSpace(l); t == "# @variables" || t == "#@variables" {
+			query, vars = strings.Join(lines[:i], "\n"), strings.Join(lines[i+1:], "\n")
+			break
+		}
+	}
+	r.Query, r.Variables, r.Body = strings.TrimSpace(query), strings.TrimSpace(vars), ""
+	return r, err
+}
+
+// ParseRequest reads an HTTP request file.
 func ParseRequest(text string) (*Request, error) {
 	r := &Request{Kind: KindHTTP, Auth: Auth{Type: AuthNone}}
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
@@ -115,6 +149,8 @@ func ParseRequest(text string) (*Request, error) {
 				r.Timeout, _ = strconv.Atoi(val)
 			case "redirects":
 				r.NoRedirects = val == "off"
+			case "schema":
+				r.SchemaFile = val
 			default:
 				r.Notes = append(r.Notes, l) // a setting this version does not know stays in the file
 			}
@@ -188,7 +224,15 @@ func (r *Request) Format() string {
 		b.WriteString(strings.TrimRight("# @auth basic "+firstField(r.Auth.User)+" "+oneLine(r.Auth.Password), " ") + "\n")
 	}
 	body := strings.TrimRight(r.Body, "\n")
-	if r.BodyType != "" && r.BodyType != inferBody(body) {
+	if r.Kind == KindGraphQL {
+		body = strings.TrimSpace(r.Query)
+		if v := strings.TrimSpace(r.Variables); v != "" {
+			body = strings.TrimLeft(body+"\n\n# @variables\n"+v, "\n")
+		}
+		if r.SchemaFile != "" {
+			b.WriteString("# @schema " + oneLine(r.SchemaFile) + "\n")
+		}
+	} else if r.BodyType != "" && r.BodyType != inferBody(body) {
 		b.WriteString("# @body " + r.BodyType + "\n")
 	}
 	if r.Timeout > 0 {
@@ -200,6 +244,9 @@ func (r *Request) Format() string {
 	method := r.Method
 	if method == "" {
 		method = "GET"
+		if r.Kind == KindGraphQL {
+			method = "POST"
+		}
 	}
 	b.WriteString(strings.TrimRight(method+" "+oneLine(r.URL), " ") + "\n")
 	for _, l := range strings.Split(r.Headers, "\n") {

@@ -1,0 +1,56 @@
+# The schema of the dummy GraphQL server the tests talk to (tests/graphql.py); tests/schema.json
+# is the same as an introspection result (UPDATE=1 go test writes it from this file).
+type Query {
+  "A team by its id."
+  team(id: ID!): Team
+  teams(first: Int = 10): [Team!]!
+}
+
+type Mutation {
+  renameTeam(id: ID!, name: String!): Team
+}
+
+type Subscription {
+  invoicePaid(team: ID): Invoice
+}
+
+type Team {
+  id: ID!
+  name: String!
+  "The team's invoices, newest first."
+  invoices(first: Int, filter: InvoiceFilter): [Invoice!]!
+  owner: User
+  member(id: ID!): User
+}
+
+type User {
+  id: ID!
+  name: String!
+}
+
+type Invoice {
+  id: ID!
+  number: String!
+  total: Float!
+  status: InvoiceStatus!
+  paid: Boolean!
+  amount: Int @deprecated(reason: "use total")
+}
+
+input InvoiceFilter {
+  status: InvoiceStatus
+  range: DateRange
+  tags: [String!]
+  overdue: Boolean
+}
+
+input DateRange {
+  from: String
+  to: String
+}
+
+enum InvoiceStatus {
+  OPEN
+  PAID
+  VOID
+}

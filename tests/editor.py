@@ -39,6 +39,8 @@ class Server(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode()
         Server.seen.append({'method': self.command, 'path': self.path, 'auth': self.headers.get('Authorization'),
                             'accept': self.headers.get('Accept'), 'type': self.headers.get('Content-Type'), 'body': body})
+        if self.path == '/graphql':
+            return self.graphql(body)
         if self.path.startswith('/old'):
             self.send_response(302)
             self.send_header('Location', '/v2/users/7')
@@ -53,13 +55,34 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
+    def graphql(self, body):
+        """A dummy GraphQL endpoint with the schema of tests/schema.graphql: it answers the introspection
+        query with tests/schema.json, a query of team with a team, and anything that asks for boom with
+        an error."""
+        req = json.loads(body)
+        Server.seen[-1].update(query=req.get('query'), variables=req.get('variables'), operation=req.get('operationName'))
+        if 'IntrospectionQuery' in req['query']:
+            out = (REPO / 'tests/schema.json').read_bytes()
+        elif 'boom' in json.dumps(req.get('variables') or {}):
+            out = json.dumps({'errors': [{'message': 'no team boom', 'path': ['team'], 'locations': [{'line': 2, 'column': 3}]}],
+                              'data': {'team': None}}).encode()
+        else:
+            out = json.dumps({'data': {'team': {'name': 'Platform', 'invoices': [{'number': '2026-0412'}, {'number': '2026-0398'}]}}}).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
     do_GET = do_POST = do_PUT = do_DELETE = answer
 
     def log_message(self, *args):
         pass
 
 
-class Editor(unittest.TestCase):
+class Harness(unittest.TestCase):
+    """A project with request files, the extension built and laid out, the dummy server, and flint headless."""
+
     @classmethod
     def setUpClass(cls):
         if not TARGET:
@@ -163,7 +186,8 @@ class Editor(unittest.TestCase):
         return ''.join(l.split(' text=', 1)[1] for l in out if l.startswith('item text ') and ' text=' in l).replace(' ', '') + \
             '\n' + '\n'.join(l for l in out if l.startswith('link '))
 
-    # ---- the tests
+
+class Editor(Harness):
 
     def test_the_sidebar_lists_collections_requests_and_environments(self):
         out = self.run_editor(['print-views', 'print-view requests'])

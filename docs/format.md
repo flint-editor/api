@@ -8,13 +8,14 @@ Everything the API client knows is plain text in your project, under `.flint/api
   users/                      a folder is a collection
     get-user.http
     create-user.http
+    team.graphql              a GraphQL request
   environments/
     local.env                 an environment
     staging.env
 ```
 
 Commit them with the code they call. The kind of a request is its file's extension: `.http` is an
-HTTP request. `.graphql` and `.grpc` are reserved for GraphQL and gRPC requests.
+HTTP request, `.graphql` (or `.gql`) a GraphQL request. `.grpc` is reserved for gRPC requests.
 
 ## A request: `NAME.http`
 
@@ -52,6 +53,48 @@ POST {{base}}/login
 user = ada
 remember = yes
 ```
+
+## A GraphQL request: `NAME.graphql`
+
+The same file with a query for its body. The method is POST; the name, comments, settings
+(`# @auth`, `# @timeout`, …) and headers are those of any request.
+
+```graphql
+### team
+# @auth bearer {{token}}
+POST {{base}}/graphql
+
+query Team($id: ID!, $first: Int) {
+  team(id: $id) {
+    name
+    invoices(first: $first) {
+      number
+    }
+  }
+}
+
+# @variables
+{
+  "id": "{{team}}",
+  "first": 2
+}
+```
+
+After the blank line comes the query, as GraphQL writes it (its own `#` comments included). A
+line `# @variables` ends it: what follows is the JSON object of the operation's variables. A
+request without variables has neither.
+
+It is sent as `{"query": …, "variables": …, "operationName": …}` with `Content-Type:
+application/json`; `operationName` is the operation's name when it has one. `{{name}}` is filled
+in the URL, headers, auth and variables, not in the query's text. A variable's value that came
+from `{{name}}` is sent as the variable's type has it: `"first": "{{count}}"` with `count = 5` is
+sent as `5` for an `Int`.
+
+`# @schema PATH` names a schema file for the Query Builder and completion, relative to the
+project or to the request's folder: GraphQL SDL (`.graphql`) or the JSON of an introspection
+answer. Without it the schema is the one **Load Schema** got from the endpoint, kept in flint's
+state folder (not in the project) per endpoint. A file named `schema.graphql` or
+`NAME.schema.graphql` is a schema, not a request.
 
 ## An environment: `environments/NAME.env`
 

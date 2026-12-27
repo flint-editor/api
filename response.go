@@ -21,7 +21,8 @@ type exchange struct {
 	shown *Prepared // what was sent, secrets as their names
 	resp  *Response
 	err   error
-	curl  bool // nothing was sent: the request as it would be, and as a curl command
+	kind  string // the request's kind (KindHTTP, KindGraphQL)
+	curl  bool   // nothing was sent: the request as it would be, and as a curl command
 }
 
 // summary is the exchange in one line: "200 OK · 182 ms · 2.4 KB", or the error.
@@ -171,6 +172,9 @@ func render(x *exchange, part string, history []*exchange) string {
 		if len(r.Body) == 0 {
 			b.WriteString("The response has no body.\n")
 		} else {
+			if x.kind == KindGraphQL && writeGraphQL(&b, r) {
+				break
+			}
 			text, lang := pretty(r)
 			b.WriteString(fence(lang, text))
 		}

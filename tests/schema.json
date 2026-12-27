@@ -1,0 +1,615 @@
+{
+ "data": {
+  "__schema": {
+   "queryType": {
+    "name": "Query"
+   },
+   "mutationType": {
+    "name": "Mutation"
+   },
+   "subscriptionType": {
+    "name": "Subscription"
+   },
+   "types": [
+    {
+     "kind": "OBJECT",
+     "name": "Query",
+     "description": "",
+     "fields": [
+      {
+       "name": "team",
+       "description": "A team by its id.",
+       "args": [
+        {
+         "name": "id",
+         "description": "",
+         "type": {
+          "kind": "NON_NULL",
+          "name": "",
+          "ofType": {
+           "kind": "SCALAR",
+           "name": "ID",
+           "ofType": null
+          }
+         },
+         "defaultValue": null
+        }
+       ],
+       "type": {
+        "kind": "OBJECT",
+        "name": "Team",
+        "ofType": null
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "teams",
+       "description": "",
+       "args": [
+        {
+         "name": "first",
+         "description": "",
+         "type": {
+          "kind": "SCALAR",
+          "name": "Int",
+          "ofType": null
+         },
+         "defaultValue": "10"
+        }
+       ],
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "LIST",
+         "name": "",
+         "ofType": {
+          "kind": "NON_NULL",
+          "name": "",
+          "ofType": {
+           "kind": "OBJECT",
+           "name": "Team",
+           "ofType": null
+          }
+         }
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      }
+     ],
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "OBJECT",
+     "name": "Mutation",
+     "description": "",
+     "fields": [
+      {
+       "name": "renameTeam",
+       "description": "",
+       "args": [
+        {
+         "name": "id",
+         "description": "",
+         "type": {
+          "kind": "NON_NULL",
+          "name": "",
+          "ofType": {
+           "kind": "SCALAR",
+           "name": "ID",
+           "ofType": null
+          }
+         },
+         "defaultValue": null
+        },
+        {
+         "name": "name",
+         "description": "",
+         "type": {
+          "kind": "NON_NULL",
+          "name": "",
+          "ofType": {
+           "kind": "SCALAR",
+           "name": "String",
+           "ofType": null
+          }
+         },
+         "defaultValue": null
+        }
+       ],
+       "type": {
+        "kind": "OBJECT",
+        "name": "Team",
+        "ofType": null
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      }
+     ],
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "OBJECT",
+     "name": "Subscription",
+     "description": "",
+     "fields": [
+      {
+       "name": "invoicePaid",
+       "description": "",
+       "args": [
+        {
+         "name": "team",
+         "description": "",
+         "type": {
+          "kind": "SCALAR",
+          "name": "ID",
+          "ofType": null
+         },
+         "defaultValue": null
+        }
+       ],
+       "type": {
+        "kind": "OBJECT",
+        "name": "Invoice",
+        "ofType": null
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      }
+     ],
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "OBJECT",
+     "name": "Team",
+     "description": "",
+     "fields": [
+      {
+       "name": "id",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "SCALAR",
+         "name": "ID",
+         "ofType": null
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "name",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "SCALAR",
+         "name": "String",
+         "ofType": null
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "invoices",
+       "description": "The team's invoices, newest first.",
+       "args": [
+        {
+         "name": "first",
+         "description": "",
+         "type": {
+          "kind": "SCALAR",
+          "name": "Int",
+          "ofType": null
+         },
+         "defaultValue": null
+        },
+        {
+         "name": "filter",
+         "description": "",
+         "type": {
+          "kind": "INPUT_OBJECT",
+          "name": "InvoiceFilter",
+          "ofType": null
+         },
+         "defaultValue": null
+        }
+       ],
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "LIST",
+         "name": "",
+         "ofType": {
+          "kind": "NON_NULL",
+          "name": "",
+          "ofType": {
+           "kind": "OBJECT",
+           "name": "Invoice",
+           "ofType": null
+          }
+         }
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "owner",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "OBJECT",
+        "name": "User",
+        "ofType": null
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "member",
+       "description": "",
+       "args": [
+        {
+         "name": "id",
+         "description": "",
+         "type": {
+          "kind": "NON_NULL",
+          "name": "",
+          "ofType": {
+           "kind": "SCALAR",
+           "name": "ID",
+           "ofType": null
+          }
+         },
+         "defaultValue": null
+        }
+       ],
+       "type": {
+        "kind": "OBJECT",
+        "name": "User",
+        "ofType": null
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      }
+     ],
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "OBJECT",
+     "name": "User",
+     "description": "",
+     "fields": [
+      {
+       "name": "id",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "SCALAR",
+         "name": "ID",
+         "ofType": null
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "name",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "SCALAR",
+         "name": "String",
+         "ofType": null
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      }
+     ],
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "OBJECT",
+     "name": "Invoice",
+     "description": "",
+     "fields": [
+      {
+       "name": "id",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "SCALAR",
+         "name": "ID",
+         "ofType": null
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "number",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "SCALAR",
+         "name": "String",
+         "ofType": null
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "total",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "SCALAR",
+         "name": "Float",
+         "ofType": null
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "status",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "ENUM",
+         "name": "InvoiceStatus",
+         "ofType": null
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "paid",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "NON_NULL",
+        "name": "",
+        "ofType": {
+         "kind": "SCALAR",
+         "name": "Boolean",
+         "ofType": null
+        }
+       },
+       "isDeprecated": false,
+       "deprecationReason": null
+      },
+      {
+       "name": "amount",
+       "description": "",
+       "args": null,
+       "type": {
+        "kind": "SCALAR",
+        "name": "Int",
+        "ofType": null
+       },
+       "isDeprecated": true,
+       "deprecationReason": null
+      }
+     ],
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "INPUT_OBJECT",
+     "name": "InvoiceFilter",
+     "description": "",
+     "fields": null,
+     "inputFields": [
+      {
+       "name": "status",
+       "description": "",
+       "type": {
+        "kind": "ENUM",
+        "name": "InvoiceStatus",
+        "ofType": null
+       },
+       "defaultValue": null
+      },
+      {
+       "name": "range",
+       "description": "",
+       "type": {
+        "kind": "INPUT_OBJECT",
+        "name": "DateRange",
+        "ofType": null
+       },
+       "defaultValue": null
+      },
+      {
+       "name": "tags",
+       "description": "",
+       "type": {
+        "kind": "LIST",
+        "name": "",
+        "ofType": {
+         "kind": "NON_NULL",
+         "name": "",
+         "ofType": {
+          "kind": "SCALAR",
+          "name": "String",
+          "ofType": null
+         }
+        }
+       },
+       "defaultValue": null
+      },
+      {
+       "name": "overdue",
+       "description": "",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean",
+        "ofType": null
+       },
+       "defaultValue": null
+      }
+     ],
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "INPUT_OBJECT",
+     "name": "DateRange",
+     "description": "",
+     "fields": null,
+     "inputFields": [
+      {
+       "name": "from",
+       "description": "",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String",
+        "ofType": null
+       },
+       "defaultValue": null
+      },
+      {
+       "name": "to",
+       "description": "",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String",
+        "ofType": null
+       },
+       "defaultValue": null
+      }
+     ],
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "ENUM",
+     "name": "InvoiceStatus",
+     "description": "",
+     "fields": null,
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": [
+      {
+       "name": "OPEN",
+       "description": "",
+       "isDeprecated": false
+      },
+      {
+       "name": "PAID",
+       "description": "",
+       "isDeprecated": false
+      },
+      {
+       "name": "VOID",
+       "description": "",
+       "isDeprecated": false
+      }
+     ],
+     "possibleTypes": null
+    },
+    {
+     "kind": "SCALAR",
+     "name": "String",
+     "description": "",
+     "fields": null,
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "SCALAR",
+     "name": "Int",
+     "description": "",
+     "fields": null,
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "SCALAR",
+     "name": "Float",
+     "description": "",
+     "fields": null,
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "SCALAR",
+     "name": "Boolean",
+     "description": "",
+     "fields": null,
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    },
+    {
+     "kind": "SCALAR",
+     "name": "ID",
+     "description": "",
+     "fields": null,
+     "inputFields": null,
+     "interfaces": null,
+     "enumValues": null,
+     "possibleTypes": null
+    }
+   ]
+  }
+ }
+}
