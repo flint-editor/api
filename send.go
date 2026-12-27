@@ -32,6 +32,11 @@ type Prepared struct {
 	Body     []byte
 	Timeout  time.Duration
 	NoFollow bool
+
+	// a gRPC request: URL is the address, Headers the metadata, Body the messages as JSON
+	Kind string
+	RPC  string // "package.Service/Method"
+	TLS  string // TLSOn, TLSInsecure, TLSOff
 }
 
 // Hop is a redirect that was followed.
@@ -55,6 +60,15 @@ type Response struct {
 	Took      time.Duration
 	Hops      []Hop
 	At        time.Time
+
+	// a gRPC call: Code and Status are the call's status ("0 OK"), Header the response's metadata
+	GRPC     bool
+	Stream   string          // unary, server streaming, client streaming, bidirectional streaming
+	Message  string          // the status's message
+	Messages []string        // the messages that came, as JSON
+	Times    []time.Duration // when each came, from the call's start
+	Trailer  http.Header
+	Open     bool // messages may still come
 }
 
 // Prepare fills the request's variables and builds what is sent. missing are the variables that
@@ -71,7 +85,7 @@ func Prepare(r *Request, lookup Lookup) (p *Prepared, missing []string, err erro
 		}
 		return out
 	}
-	p = &Prepared{Method: r.Method, NoFollow: r.NoRedirects}
+	p = &Prepared{Method: r.Method, NoFollow: r.NoRedirects, Kind: r.Kind}
 	if p.Method == "" {
 		p.Method = "GET"
 	}
@@ -127,6 +141,17 @@ func Prepare(r *Request, lookup Lookup) (p *Prepared, missing []string, err erro
 			form.Add(sub(strings.TrimSpace(k)), sub(strings.TrimSpace(v)))
 		}
 		p.Body, ctype = []byte(form.Encode()), "application/x-www-form-urlencoded"
+	}
+	if r.Kind == KindGRPC {
+		// the same variables, headers (the call's metadata) and auth; no URL to check
+		p.Method, p.URL, p.RPC, p.TLS, p.Body = "GRPC", strings.TrimSpace(sub(r.URL)), strings.TrimPrefix(sub(r.RPC), "/"), r.TLS, []byte(sub(r.Body))
+		if r.Timeout <= 0 {
+			p.Timeout = 0 // a stream has no timeout of its own: CallGRPC gives a call without one the default
+		}
+		if len(missing) > 0 || p.URL != "" {
+			return p, missing, nil
+		}
+		return p, nil, errors.New("the request has no address (host:port)")
 	}
 	if len(p.Body) > 0 && !has("Content-Type") {
 		p.Headers = append(p.Headers, KV{"Content-Type", ctype})
@@ -239,7 +264,7 @@ func sendError(ctx context.Context, err error, timeout time.Duration) error {
 
 // Curl is the request as a curl command; the values of secrets are shown as their {{names}}.
 func (p *Prepared) Curl() string {
-	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	q := shellQuote
 	var b strings.Builder
 	b.WriteString("curl")
 	if p.Method != "GET" {
@@ -257,6 +282,8 @@ func (p *Prepared) Curl() string {
 	}
 	return b.String()
 }
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // headerNames is a response's header names in order.
 func headerNames(h http.Header) []string {

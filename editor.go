@@ -69,6 +69,9 @@ func (a *app) openRequest(path string) {
 	if req.BodyType != BodyNone && req.BodyType != "" {
 		t.section = "body"
 	}
+	if req.Kind == KindGRPC {
+		t.section = "message"
+	}
 	if req.Kind == KindGraphQL {
 		t.section, t.loaded = "query", map[string]bool{}
 		a.parseQuery(t)
@@ -102,6 +105,9 @@ func (a *app) tabTitle(t *tab) string {
 	if t.req.Kind == KindGraphQL {
 		return "GQL " + name
 	}
+	if t.req.Kind == KindGRPC {
+		return "gRPC " + name
+	}
 	return t.req.Method + " " + name
 }
 
@@ -110,8 +116,9 @@ func (a *app) tabTitle(t *tab) string {
 func (a *app) showForm(t *tab, editing string) {
 	r := t.req
 	val := func(f *formField, v string) *formField {
-		if f.Key == editing {
-			return f
+		if f.Key == editing && f.Type != "select" {
+			return f // what is being typed stays the user's; a select's choice is sent back, since
+			// its options may have changed around it
 		}
 		return f.Value(t.seq[f.Key], v)
 	}
@@ -138,9 +145,15 @@ func (a *app) showForm(t *tab, editing string) {
 		fields = fields[1:]
 		secs = gqlSections
 	}
+	if r.Kind == KindGRPC {
+		fields = a.grpcTop(t, val, send)
+		secs = grpcSections
+	}
 
 	info := a.rel(t.path) + " · a plain text file in the project"
-	fields = append(fields, field("info", "label", 2, 12, info))
+	if r.Kind != KindGRPC { // a gRPC tab has its method there, and the services under it
+		fields = append(fields, field("info", "label", 2, 12, info))
+	}
 	if t.problem != "" {
 		fields = append(fields, field("problem", "label", 3, 12, "").Msg("error", t.problem))
 	}
@@ -170,9 +183,14 @@ func (a *app) showForm(t *tab, editing string) {
 	switch t.section {
 	case "query", "variables":
 		fields = append(fields, a.gqlFields(t, val)...)
+	case "message":
+		fields = append(fields, a.grpcMessage(t, val)...)
 	case "headers":
-		fields = append(fields, val(field("headers", "area", 5, 12, "Headers: Name: value, one a line; a line starting with # is off"), r.Headers).
-			Placeholder("Accept: application/json").Lines(8))
+		label, hint := "Headers: Name: value, one a line; a line starting with # is off", "Accept: application/json"
+		if r.Kind == KindGRPC {
+			label, hint = "Metadata: name: value, one a line; a line starting with # is off", "x-request-id: {{$uuid}}"
+		}
+		fields = append(fields, val(field("headers", "area", 5, 12, label), r.Headers).Placeholder(hint).Lines(8))
 	case "body":
 		typ := r.BodyType
 		if typ == "" {
@@ -218,8 +236,14 @@ func (a *app) showForm(t *tab, editing string) {
 			follow = "no"
 		}
 		fields = append(fields, val(field("name", "text", 5, 6, "Name"), r.Name).Placeholder(strings.TrimSuffix(filepath.Base(t.path), filepath.Ext(t.path))),
-			val(field("timeout", "number", 5, 3, "Timeout, seconds"), timeout).Placeholder(strconv.Itoa(defaultTimeout)).Record("range 1 3600 1", nil),
-			val(field("redirects", "check", 5, 3, "Follow redirects"), follow))
+			val(field("timeout", "number", 5, 3, "Timeout, seconds"), timeout).Placeholder(strconv.Itoa(defaultTimeout)).Record("range 1 3600 1", nil))
+		if r.Kind == KindGRPC {
+			fields = append(fields, val(field("proto", "text", 6, 12, "A .proto file of the project that has the service (without one the server is asked: reflection)"), r.ProtoFile).
+				Placeholder("protos/service.proto"),
+				field("settingshint", "label", 7, 12, "A call that streams has no timeout unless one is set here; any other has "+strconv.Itoa(defaultTimeout)+" seconds."))
+		} else {
+			fields = append(fields, val(field("redirects", "check", 5, 3, "Follow redirects"), follow))
+		}
 	default:
 		fields = append(fields, val(field("params", "area", 5, 12, "Query parameters: name=value, one a line (they are the URL's ?query)"), QueryLines(r.URL)).
 			Placeholder("expand=team").Lines(6))
@@ -231,6 +255,8 @@ func (a *app) showForm(t *tab, editing string) {
 	status := "Not sent yet. The response shows in the Response view."
 	sev := ""
 	switch {
+	case sending && r.Kind == KindGRPC:
+		status = "Calling… its messages show in the Response view as they come. Cancel ends it."
 	case sending:
 		status = "Sending…"
 	case t.last != nil && t.last.err != nil:
@@ -311,6 +337,10 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 			a.send(t.path, t.req, false)
 		case ev.Key == "text":
 			a.ext.Open(t.path, flintext.Pos{})
+		case ev.Key == "load" && t.req.Kind == KindGRPC:
+			a.loadServices(t)
+		case ev.Key == "fill":
+			a.fillMessage(t)
 		case ev.Key == "load":
 			a.loadSchema(t, true)
 		case strings.HasPrefix(ev.Key, "sec."):
@@ -333,6 +363,20 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 			return
 		case "method":
 			r.Method = v
+		case "tls":
+			r.TLS = ""
+			for _, tt := range tlsTitles {
+				if tt.title == v && tt.value != TLSOn {
+					r.TLS = tt.value
+				}
+			}
+		case "rpc":
+			if v == noMethod {
+				v = ""
+			}
+			r.RPC = strings.TrimPrefix(oneLine(v), "/")
+		case "proto":
+			r.ProtoFile = oneLine(v)
 		case "url":
 			r.URL = oneLine(v)
 		case "params":
@@ -371,6 +415,9 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 				return
 			}
 			return
+		}
+		if r.Kind == KindGRPC {
+			t.schemaInfo = "" // what the last Load Services said is about the request as it was
 		}
 		a.save(t)
 		a.showForm(t, ev.Key)

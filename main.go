@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/flint-editor/extension-protocol/go/flintext"
+	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
 const version = "0.1.0"
@@ -37,6 +38,7 @@ type flight struct {
 	path   string
 	cancel context.CancelFunc
 	prog   int64
+	drawn  time.Time // when a stream's messages were last shown
 }
 
 type app struct {
@@ -59,6 +61,7 @@ type app struct {
 
 	flights            map[string]*flight
 	schemas            map[string]*schemaEntry // GraphQL schemas by endpoint URL
+	grpc               map[string]*grpcEntry   // gRPC descriptors a server\'s reflection gave, by address
 	envSig             string                  // the environments as the tabs last showed them
 	tabKey, statusText string                  // the context key and the status item as they were last sent
 	hist               map[string][]*exchange  // newest first
@@ -71,7 +74,7 @@ type app struct {
 }
 
 func main() {
-	a := &app{tabs: map[flintext.View]*tab{}, docs: map[flintext.Doc]string{}, flights: map[string]*flight{}, schemas: map[string]*schemaEntry{},
+	a := &app{tabs: map[flintext.View]*tab{}, docs: map[flintext.Doc]string{}, flights: map[string]*flight{}, schemas: map[string]*schemaEntry{}, grpc: map[string]*grpcEntry{},
 		hist: map[string][]*exchange{}, part: "body"}
 	err := flintext.RunWith([]string{flintext.FeatureCommandArgs, flintext.FeatureViewTree, flintext.FeatureViewForm,
 		flintext.FeatureViewDoc, flintext.FeatureQuickInput, flintext.FeatureNotify, flintext.FeatureProgress,
@@ -151,6 +154,12 @@ func (a *app) Invoke(ext *flintext.Ext, inv flintext.Invocation) {
 			a.ext.Open(t.path, flintext.Pos{})
 		} else {
 			a.ext.Toast("Open a request first")
+		}
+	case "load_services":
+		if t := a.tabs[a.current]; t != nil && t.req.Kind == KindGRPC {
+			a.loadServices(t)
+		} else {
+			a.ext.Toast("Open a gRPC request first")
 		}
 	case "load_schema":
 		if t := a.tabs[a.current]; t != nil && t.req.Kind == KindGraphQL {
@@ -303,6 +312,9 @@ func (a *app) scan() {
 				e.method = req.Method
 				if req.Kind == KindGraphQL {
 					e.method = "GQL"
+				}
+				if req.Kind == KindGRPC {
+					e.method = "gRPC"
 				}
 				if req.Name != "" {
 					e.name = req.Name
@@ -475,7 +487,7 @@ func (a *app) unresolved(r *Request) []string {
 
 // varText is the parts of a request where {{variables}} are filled.
 func varText(r *Request) string {
-	return strings.Join([]string{r.URL, r.Headers, r.Body, r.Variables, r.Auth.Token, r.Auth.User, r.Auth.Password}, "\n")
+	return strings.Join([]string{r.URL, r.RPC, r.Headers, r.Body, r.Variables, r.Auth.Token, r.Auth.User, r.Auth.Password}, "\n")
 }
 
 // isRequestFile: a request file under the project's .flint/api/.
@@ -532,12 +544,25 @@ func (a *app) send(path string, req *Request, curl bool) {
 	}
 	copyReq := *req
 	env := a.env()
+	var files *protoregistry.Files // a gRPC request's descriptors, as far as they are known
+	if req.Kind == KindGRPC && !curl {
+		var info string
+		if files, info = a.grpcKnown(path, req); files == nil && req.ProtoFile != "" {
+			x.err = errors.New("not sent: " + strings.TrimPrefix(info, "No services: "))
+			a.finish(x, nil, curl)
+			return
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	fl := &flight{path: path, cancel: cancel}
 	if !curl {
 		a.flights[path] = fl
 		if a.ext.Has(flintext.FeatureProgress) {
-			fl.prog, _ = a.ext.Progress("status", true, req.Method+" "+name)
+			title := req.Method + " " + name
+			if req.Kind == KindGRPC {
+				title = "gRPC " + name
+			}
+			fl.prog, _ = a.ext.Progress("status", true, title)
 		}
 		a.tabsOf(path, func(t *tab) { a.showForm(t, "") })
 	}
@@ -556,6 +581,17 @@ func (a *app) send(path string, req *Request, curl bool) {
 			switch {
 			case len(miss) > 0:
 				err = &missingError{names: miss, env: a.envName()}
+			case err == nil && !curl && p.Kind == KindGRPC:
+				if files == nil { // no .proto file and nothing kept: the server says what it has
+					if files, err = a.reflectInto(ctx, p); err == nil {
+						a.mu.Lock() // the tab has its methods now, while the call runs
+						a.tabsOf(path, func(t *tab) { a.showForm(t, "") })
+						a.mu.Unlock()
+					}
+				}
+				if err == nil {
+					resp, err = CallGRPC(ctx, p, files, func(r *Response) { a.streamed(x, fl, shown, r) })
+				}
 			case err == nil && !curl:
 				resp, err = Do(ctx, p)
 			}
@@ -565,6 +601,22 @@ func (a *app) send(path string, req *Request, curl bool) {
 		x.shown, x.resp, x.err = shown, resp, err
 		a.finish(x, fl, curl)
 	}()
+}
+
+// streamed shows a call's messages as they come: the Response view follows, a few times a second.
+func (a *app) streamed(x *exchange, fl *flight, shown *Prepared, r *Response) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.flights[x.path] != fl || time.Since(fl.drawn) < 150*time.Millisecond {
+		return
+	}
+	fl.drawn = time.Now()
+	part := *r
+	part.Messages = append([]string(nil), r.Messages...)
+	x.shown, x.resp = shown, &part
+	reveal := a.shown != x
+	a.shown, a.part = x, "body"
+	a.showResponse(reveal)
 }
 
 // secrets is the values of the secrets a request uses, from the keychain (which may ask the user

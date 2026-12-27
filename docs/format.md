@@ -9,13 +9,14 @@ Everything the API client knows is plain text in your project, under `.flint/api
     get-user.http
     create-user.http
     team.graphql              a GraphQL request
+    hello.grpc                a gRPC request
   environments/
     local.env                 an environment
     staging.env
 ```
 
 Commit them with the code they call. The kind of a request is its file's extension: `.http` is an
-HTTP request, `.graphql` (or `.gql`) a GraphQL request. `.grpc` is reserved for gRPC requests.
+HTTP request, `.graphql` (or `.gql`) a GraphQL request, `.grpc` a gRPC request.
 
 ## A request: `NAME.http`
 
@@ -95,6 +96,37 @@ project or to the request's folder: GraphQL SDL (`.graphql`) or the JSON of an i
 answer. Without it the schema is the one **Load Schema** got from the endpoint, kept in flint's
 state folder (not in the project) per endpoint. A file named `schema.graphql` or
 `NAME.schema.graphql` is a schema, not a request.
+
+## A gRPC request: `NAME.grpc`
+
+```
+### say hello
+# @auth bearer {{token}}
+# @tls off
+# @proto protos/greeter.proto
+GRPC {{grpc}}/demo.v1.Greeter/SayHello
+x-trace: {{$uuid}}
+
+{
+  "name": "{{name}}",
+  "mood": "CHEERFUL"
+}
+```
+
+The request line is `GRPC ADDRESS/PACKAGE.SERVICE/METHOD`: the address is `host:port` (or a
+`{{variable}}` that is one), then the method as gRPC names it. The lines after it are the call's
+metadata (`name: value`; a bearer or basic `# @auth` is its `authorization`), and after a blank
+line comes the message as JSON, in protobuf's JSON form (`countryCode` or `country_code`, enum
+values by name, 64-bit numbers as strings or numbers). For a method that takes a stream, write
+the messages one after another; they are sent in order. No message is an empty one.
+
+| Setting | Meaning |
+|---|---|
+| `# @tls off` | plaintext. Without the line the connection is TLS with the certificate checked; `# @tls insecure` is TLS with any certificate |
+| `# @proto PATH` | the `.proto` file that has the service, relative to the project or to the request's folder. Its imports are looked for beside it and in the folders above it, up to the project. Without the line the server is asked (server reflection) |
+| `# @timeout N` | seconds. Without it a call has 30 seconds, and a call whose answer is a stream has no limit |
+
+`{{name}}` is filled in the address, the method, the metadata, the auth and the message.
 
 ## An environment: `environments/NAME.env`
 

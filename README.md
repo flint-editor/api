@@ -2,11 +2,13 @@
 
 An API client for [flint](https://flint-editor.github.io/flint). Requests are plain text files in
 your project, as in Bruno: commit them, review them, edit them in a tab of fields or as text.
-HTTP and GraphQL today; gRPC is planned in this same extension.
+HTTP, GraphQL and gRPC.
 
 ![A request's tab and its response](docs/screenshot.png)
 
 ![A GraphQL request: the Query Builder, the query it wrote and the response](docs/graphql.png)
+
+![A gRPC call that streams: its messages as they come, and Cancel](docs/grpc.png)
 
 ## Features
 
@@ -26,8 +28,8 @@ HTTP and GraphQL today; gRPC is planned in this same extension.
 - **The Response view** (beside the editor): the status, time and size, then **Body** (JSON
   indented and colored), **Headers**, **Raw**, **Request** (what was sent, and the same as a curl
   command) and **History** (the last 10 responses of the request, while flint runs).
-- **Environments and variables**: `{{name}}` in the URL, headers, body, auth and a GraphQL
-  request's variables is filled from the environment in use. A request with a variable that has
+- **Environments and variables**: `{{name}}` in the URL or address, headers or metadata, body,
+  auth, a GraphQL request's variables and a gRPC message is filled from the environment in use. A request with a variable that has
   no value says so and is not sent.
 - **The environment switcher** is the same for every kind of request: a dropdown in the request's
   tab, an item in the status bar while a request's tab or file is in front (a click asks which),
@@ -57,6 +59,19 @@ HTTP and GraphQL today; gRPC is planned in this same extension.
     fragments) is left as you wrote it.
   - A request has one operation: with a field of Query ticked, Mutation is not offered.
     Subscriptions are listed but need a websocket, which this version does not have.
+- **gRPC requests** (`NAME.grpc`): the address, TLS or plaintext, the method, metadata, auth and
+  the message as JSON.
+  - The service comes from the server (**Load Services**: server reflection, with the request's
+    metadata and auth, kept per address; Send asks by itself the first time) or from a `.proto`
+    file of the project (`# @proto FILE`, its imports found beside it and above). The method is
+    then chosen from a list, the tab says what it takes and gives, and **Write Its Fields** writes
+    the message's fields for you.
+  - Unary and server-streaming calls; a stream's messages show in the Response view as they
+    come, each with its time, and **Cancel** ends it with what came kept. Client and
+    bidirectional streaming send every JSON message of the body in order and then close: there
+    is no sending of one message at a time while the answers come.
+  - The Response view has the status (`0 OK`, `5 NOT_FOUND` with its message), the messages, the
+    response's metadata, the trailers, and the call as a `grpcurl` command.
 - **Completion** of fields, arguments, input fields and enum values from the schema, in a
   `.graphql` request open as text.
 - **Secrets** stay out of the files: an environment names them (`# @secret token`) and flint
@@ -64,7 +79,7 @@ HTTP and GraphQL today; gRPC is planned in this same extension.
 
 Commands (command palette): API: New Request, New Environment, Send Request, Cancel Request,
 Switch Environment, Set Secret, Show Request as curl, Open Request as Text, Load GraphQL Schema,
-Refresh.
+Load gRPC Services, Refresh.
 
 ## Requirements
 
@@ -79,7 +94,9 @@ the network (your requests), and your keychain for its own secrets.
 
 ## Not there yet
 
-- gRPC requests (`.grpc` files are reserved for them), and GraphQL subscriptions.
+- GraphQL subscriptions, and gRPC streams where you send a message at a time.
+- In a `.proto` file: options are read past; extensions, groups and editions are not supported.
+  gRPC with a client certificate, and gRPC-Web.
 - Completion in the query box of a GraphQL request's tab (it works in the file open as text),
   and a value box on a row of the Query Builder (a click asks for the value instead): flint's forms
   and trees do not have them yet.
@@ -95,6 +112,7 @@ the network (your requests), and your keychain for its own secrets.
 go vet ./... && go test ./...          # the file format, variables and sending (a local test server)
 FLINT=/path/to/flint python3 tests/editor.py   # the extension in a headless flint
 FLINT=/path/to/flint python3 tests/graphql.py  # GraphQL and the Query Builder, the same way
+FLINT=/path/to/flint python3 tests/grpc.py     # gRPC, against tests/grpcserver
 sh tests/check.sh                      # the protocol's conformance checker
 ```
 
@@ -102,12 +120,17 @@ sh tests/check.sh                      # the protocol's conformance checker
 drives a headless flint against a dummy HTTP server on 127.0.0.1; `SHOTS=DIR` keeps screenshots.
 `tests/graphql.py` uses the same server's `/graphql`, which answers the introspection query with
 `tests/schema.json` (written from `tests/schema.graphql` by `UPDATE=1 go test`).
+`tests/grpcserver` is a gRPC server in Go with every kind of call and reflection, started by the
+Go tests in their own process and by `tests/grpc.py` as a program; `greeter.pb` there is
+`greeter.proto` as protoc compiles it, which the .proto parser's result is compared with.
 
 The source: `format.go` (the request file), `env.go` (environments and variables), `send.go`
 (sending), `response.go` (the Response view's document), `sidebar.go`, `editor.go` and `form.go`
 (the request tab), `quick.go` (the questions asked), `main.go` (the rest). GraphQL: `gql_query.go` (the query's
 text to a tree and back), `gql_schema.go` (schemas from introspection and SDL), `gql_build.go` (ticks,
-variables and their values), `gql_ui.go` (the builder, schema loading, completion).
+variables and their values), `gql_ui.go` (the builder, schema loading, completion). gRPC:
+`grpc_proto.go` (a .proto file to descriptors), `grpc_call.go` (reflection and calls),
+`grpc_ui.go` (the tab, the services, the response).
 
 ## License
 

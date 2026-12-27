@@ -30,6 +30,9 @@ func (x *exchange) summary() string {
 	if x.err != nil {
 		return "Failed: " + x.err.Error()
 	}
+	if x.resp.GRPC {
+		return fmt.Sprintf("%s · %s · %s", x.resp.Status, took(x.resp.Took), plural(len(x.resp.Messages), "message"))
+	}
 	return fmt.Sprintf("%s · %s · %s", x.resp.Status, took(x.resp.Took), size(len(x.resp.Body)))
 }
 
@@ -105,12 +108,23 @@ func render(x *exchange, part string, history []*exchange) string {
 	if x.err != nil {
 		fmt.Fprintf(&b, "**Failed** · %s\n\n", cell(x.err.Error()))
 		if x.shown != nil && x.shown.URL != "" {
-			b.WriteString(fence("text", x.shown.Method+" "+x.shown.URL))
+			line := x.shown.Method + " " + x.shown.URL
+			if x.shown.RPC != "" {
+				line += "/" + x.shown.RPC
+			}
+			b.WriteString(fence("text", line))
 		}
 		return b.String()
 	}
 	r := x.resp
-	fmt.Fprintf(&b, "**%s** · %s · %s · %s\n\n", r.Status, took(r.Took), size(len(r.Body)), r.Proto)
+	switch {
+	case r.GRPC && r.Open:
+		fmt.Fprintf(&b, "**Receiving…** · %s · %s so far · gRPC, %s\n\n", took(r.Took), plural(len(r.Messages), "message"), r.Stream)
+	case r.GRPC:
+		fmt.Fprintf(&b, "**%s** · %s · %s · gRPC, %s\n\n", r.Status, took(r.Took), plural(len(r.Messages), "message"), r.Stream)
+	default:
+		fmt.Fprintf(&b, "**%s** · %s · %s · %s\n\n", r.Status, took(r.Took), size(len(r.Body)), r.Proto)
+	}
 	b.WriteString("`" + strings.ReplaceAll(r.Method+" "+r.URL, "`", "%60") + "`\n")
 	if len(r.Hops) > 0 {
 		fmt.Fprintf(&b, "\nRedirects followed: %d\n\n", len(r.Hops))
@@ -125,6 +139,13 @@ func render(x *exchange, part string, history []*exchange) string {
 	parts := []struct{ key, title string }{
 		{"body", "Body"}, {"headers", fmt.Sprintf("Headers (%d)", len(r.Header))}, {"raw", "Raw"},
 		{"request", "Request"}, {"history", fmt.Sprintf("History (%d)", len(history))},
+	}
+	if r.GRPC {
+		parts[0].title = fmt.Sprintf("Messages (%d)", len(r.Messages))
+		parts[2].key, parts[2].title = "trailers", fmt.Sprintf("Trailers (%d)", len(r.Trailer))
+		if part == "raw" {
+			part = "body"
+		}
 	}
 	for i, p := range parts {
 		if i > 0 {
@@ -142,6 +163,15 @@ func render(x *exchange, part string, history []*exchange) string {
 		b.WriteString("| Header | Value |\n|---|---|\n")
 		for _, k := range headerNames(r.Header) {
 			fmt.Fprintf(&b, "| %s | %s |\n", cell(k), cell(strings.Join(r.Header[k], ", ")))
+		}
+	case "trailers":
+		if len(r.Trailer) == 0 {
+			b.WriteString("The call ended without trailers.\n")
+			break
+		}
+		b.WriteString("| Trailer | Value |\n|---|---|\n")
+		for _, k := range headerNames(r.Trailer) {
+			fmt.Fprintf(&b, "| %s | %s |\n", cell(k), cell(strings.Join(r.Trailer[k], ", ")))
 		}
 	case "raw":
 		var raw strings.Builder
@@ -169,6 +199,10 @@ func render(x *exchange, part string, history []*exchange) string {
 			fmt.Fprintf(&b, "%d. [%s%s](api:history:%d)\n", i+1, cell(h.summary()), at, i)
 		}
 	default:
+		if r.GRPC {
+			writeGRPC(&b, r)
+			break
+		}
 		if len(r.Body) == 0 {
 			b.WriteString("The response has no body.\n")
 		} else {
@@ -188,6 +222,22 @@ func writeRequest(b *strings.Builder, x *exchange) {
 		return
 	}
 	var req strings.Builder
+	if x.shown.Kind == KindGRPC {
+		req.WriteString(strings.TrimRight("GRPC "+x.shown.URL+"/"+x.shown.RPC, "/") + "\n")
+		for _, h := range x.shown.Headers {
+			req.WriteString(strings.ToLower(h.Name) + ": " + h.Value + "\n")
+		}
+		if len(x.shown.Body) > 0 {
+			req.WriteString("\n" + clip(string(x.shown.Body)))
+		}
+		head := "Sent"
+		if x.curl {
+			head = "Not sent. The call as it would be made"
+		}
+		b.WriteString(head + " (the values of secrets are not shown):\n\n" + fence("http", req.String()))
+		b.WriteString("\nAs grpcurl:\n\n" + fence("sh", x.shown.Grpcurl()))
+		return
+	}
 	req.WriteString(x.shown.Method + " " + x.shown.URL + "\n")
 	for _, h := range x.shown.Headers {
 		req.WriteString(h.Name + ": " + h.Value + "\n")

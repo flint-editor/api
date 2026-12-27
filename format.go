@@ -15,6 +15,7 @@ import (
 const (
 	KindHTTP    = "http"
 	KindGraphQL = "graphql"
+	KindGRPC    = "grpc"
 )
 
 // kindOf is the kind of request a file name holds, "" for a file that is not a request.
@@ -23,6 +24,8 @@ func kindOf(name string) string {
 	switch filepath.Ext(base) {
 	case ".http":
 		return KindHTTP
+	case ".grpc":
+		return KindGRPC
 	case ".graphql", ".gql":
 		if base == "schema.graphql" || strings.HasSuffix(base, ".schema.graphql") {
 			return "" // a schema beside the requests, not a request
@@ -76,6 +79,12 @@ type Request struct {
 	Query      string
 	Variables  string
 	SchemaFile string // "# @schema PATH": a schema file in the project, instead of introspection
+
+	// a gRPC request (.grpc): "GRPC host:port/package.Service/Method", URL is the address, the
+	// headers are the call's metadata and the body its message as JSON (several for a stream)
+	RPC       string // "package.Service/Method"
+	TLS       string // "# @tls off|insecure": "" is TLSOn
+	ProtoFile string // "# @proto PATH": the service's .proto file, instead of server reflection
 }
 
 // KV is a name and a value (a header, a query parameter, a form field).
@@ -105,6 +114,24 @@ func inferBody(body string) string {
 // ParseFile reads a request file of the kind its name says.
 func ParseFile(name, text string) (*Request, error) {
 	r, err := ParseRequest(text)
+	if kindOf(name) == KindGRPC {
+		r.Kind, r.BodyType, r.Method = KindGRPC, BodyNone, "GRPC"
+		// "GRPC address/package.Service/Method": the address has no "/" (a {{variable}} may be it)
+		line := strings.TrimSpace(r.URL)
+		if f := strings.Fields(line); len(f) > 1 && strings.EqualFold(f[0], "GRPC") {
+			line = strings.TrimSpace(line[len(f[0]):])
+		} else if strings.EqualFold(line, "GRPC") {
+			line = ""
+		}
+		for _, scheme := range []string{"grpc://", "grpcs://"} {
+			line = strings.TrimPrefix(line, scheme)
+		}
+		r.URL, r.RPC, _ = strings.Cut(line, "/")
+		if err == nil && r.URL == "" {
+			err = errors.New("no address (GRPC host:port/package.Service/Method)")
+		}
+		return r, err
+	}
 	if kindOf(name) != KindGraphQL {
 		return r, err
 	}
@@ -151,6 +178,10 @@ func ParseRequest(text string) (*Request, error) {
 				r.NoRedirects = val == "off"
 			case "schema":
 				r.SchemaFile = val
+			case "tls":
+				r.TLS = val
+			case "proto":
+				r.ProtoFile = val
 			default:
 				r.Notes = append(r.Notes, l) // a setting this version does not know stays in the file
 			}
@@ -232,6 +263,13 @@ func (r *Request) Format() string {
 		if r.SchemaFile != "" {
 			b.WriteString("# @schema " + oneLine(r.SchemaFile) + "\n")
 		}
+	} else if r.Kind == KindGRPC {
+		if r.TLS != "" && r.TLS != TLSOn {
+			b.WriteString("# @tls " + firstField(r.TLS) + "\n")
+		}
+		if r.ProtoFile != "" {
+			b.WriteString("# @proto " + oneLine(r.ProtoFile) + "\n")
+		}
 	} else if r.BodyType != "" && r.BodyType != inferBody(body) {
 		b.WriteString("# @body " + r.BodyType + "\n")
 	}
@@ -248,7 +286,12 @@ func (r *Request) Format() string {
 			method = "POST"
 		}
 	}
-	b.WriteString(strings.TrimRight(method+" "+oneLine(r.URL), " ") + "\n")
+	if r.Kind == KindGRPC {
+		method = "GRPC"
+		b.WriteString(strings.TrimRight("GRPC "+strings.TrimRight(oneLine(r.URL)+"/"+strings.TrimPrefix(oneLine(r.RPC), "/"), "/"), " ") + "\n")
+	} else {
+		b.WriteString(strings.TrimRight(method+" "+oneLine(r.URL), " ") + "\n")
+	}
 	for _, l := range strings.Split(r.Headers, "\n") {
 		if strings.TrimSpace(l) != "" { // an empty line would end the header block
 			b.WriteString(strings.TrimRight(l, " \t\r") + "\n")

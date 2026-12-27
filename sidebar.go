@@ -111,6 +111,9 @@ func (a *app) tree(p *flintext.Patch) {
 			if e.method == "GQL" {
 				n.Icon("dot", "c5")
 			}
+			if e.method == "gRPC" {
+				n.Icon("dot", "c6")
+			}
 		}
 		kids[dir] = append(kids[dir], n)
 	}

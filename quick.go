@@ -222,6 +222,9 @@ func (a *app) newRequest(name string) {
 	if base, ok := strings.CutSuffix(title, ".graphql"); ok {
 		title, ext = strings.TrimSpace(base), ".graphql" // "invoices.graphql" is a GraphQL request
 	}
+	if base, ok := strings.CutSuffix(title, ".grpc"); ok {
+		title, ext = strings.TrimSpace(base), ".grpc" // "greet.grpc" is a gRPC request
+	}
 	path := filepath.Join(dir, slug(title)+ext)
 	if _, err := os.Stat(path); err == nil {
 		a.ext.Toast(a.rel(path) + " exists: opening it")
@@ -235,6 +238,12 @@ func (a *app) newRequest(name string) {
 	req := &Request{Kind: KindHTTP, Name: title, Method: "GET", URL: url, BodyType: BodyNone, Auth: Auth{Type: AuthNone}}
 	if ext == ".graphql" {
 		req.Kind, req.Method, req.URL = KindGraphQL, "POST", url+"graphql"
+	}
+	if ext == ".grpc" {
+		req.Kind, req.Method, req.URL, req.TLS = KindGRPC, "GRPC", "localhost:50051", TLSOff
+		if _, ok := a.env().Var("grpc"); ok {
+			req.URL, req.TLS = "{{grpc}}", ""
+		}
 	}
 	if err := writeFile(path, req.Format()); err != nil {
 		a.fail("The request was not saved: " + err.Error())
