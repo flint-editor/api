@@ -1,0 +1,71 @@
+# api
+
+An API client for [flint](https://flint-editor.github.io/flint). Requests are plain text files in
+your project, as in Bruno: commit them, review them, edit them in a tab of fields or as text.
+HTTP today; GraphQL and gRPC are planned in this same extension.
+
+![A request's tab and its response](docs/screenshot.png)
+
+## Features
+
+- **Requests are files.** One request a file under `.flint/api/`; folders are collections;
+  environments are files beside them. [docs/format.md](docs/format.md) describes them.
+- **Sidebar** (the API entry in the panel bar): collections and their requests with the method,
+  then the environments with the one in use checked. A click opens a request's tab or chooses an
+  environment; a row's buttons send the request or open its file as text.
+- **A request's tab**: the method, the URL and **Send**, then Params, Headers, Body (JSON, text,
+  form), Auth (none, bearer, basic) and Settings (name, timeout, redirects). Every change is
+  written to the file at once; a file changed elsewhere (as text, by Git) shows in its tab.
+- **As text**: a request file open in an editor tab has **Send**, **Open in API Client** and the
+  environment above its request line. Send takes the tab's text as it is, saved or not.
+- **Sending**: the extension sends the request itself. Progress shows in the status bar with
+  Cancel (Send again cancels too); a timeout (30 s, or the request's own); redirects are followed
+  and listed.
+- **The Response view** (beside the editor): the status, time and size, then **Body** (JSON
+  indented and colored), **Headers**, **Raw**, **Request** (what was sent, and the same as a curl
+  command) and **History** (the last 10 responses of the request, while flint runs).
+- **Environments and variables**: `{{name}}` in the URL, headers, body and auth is filled from
+  the environment in use. A request with a variable that has no value says so and is not sent.
+- **Secrets** stay out of the files: an environment names them (`# @secret token`) and flint
+  keeps their values in your keychain (**API: Set Secret**).
+
+Commands (command palette): API: New Request, New Environment, Send Request, Cancel Request,
+Switch Environment, Set Secret, Show Request as curl, Open Request as Text, Refresh.
+
+## Requirements
+
+- flint with extension protocol 1.1: tree, form and doc views, views in the panel bar
+  (`place = rail`), quick input, code lens, progress and secrets.
+- macOS on Apple silicon, Linux x86-64 or Windows x64 (the targets the manifest names).
+
+What it asks for (`[needs]`): read the documents you have open (a request open as text is sent
+as its tab has it), read and write your project's files (the request and environment files),
+the network (your requests), and your keychain for its own secrets.
+
+## Not there yet
+
+- GraphQL and gRPC requests (`.graphql` and `.grpc` files are reserved for them).
+- Tests and asserts on a response, and values taken from one response into the next request.
+- Importing curl, Postman, Bruno or OpenAPI.
+- A parameter or header cannot be switched off with a checkbox: a header line that starts with
+  `#` is off, and a parameter is removed from the URL.
+- History is kept in memory, not in a file.
+
+## Develop
+
+```sh
+go vet ./... && go test ./...          # the file format, variables and sending (a local test server)
+FLINT=/path/to/flint python3 tests/editor.py   # the extension in a headless flint
+sh tests/check.sh                      # the protocol's conformance checker
+```
+
+`tests/editor.py` builds the extension, lays it out as flint installs it (`tests/layout.sh`) and
+drives a headless flint against a dummy HTTP server on 127.0.0.1; `SHOTS=DIR` keeps screenshots.
+
+The source: `format.go` (the request file), `env.go` (environments and variables), `send.go`
+(sending), `response.go` (the Response view's document), `sidebar.go`, `editor.go` and `form.go`
+(the request tab), `quick.go` (the questions asked), `main.go` (the rest).
+
+## License
+
+MIT

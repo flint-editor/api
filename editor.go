@@ -1,0 +1,349 @@
+package main
+
+// The request tab: a form view in an editor tab. What it shows is the request file, and every
+// change is written back to it at once. The first row is the method, the URL and Send; a row of
+// buttons chooses which part is shown below (Params, Headers, Body, Auth, Settings).
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/flint-editor/extension-protocol/go/flintext"
+)
+
+// tab is a request open in a form tab.
+type tab struct {
+	view    flintext.View
+	path    string
+	req     *Request
+	written string           // the file's text as this tab last read or wrote it
+	section string           // params, headers, body, auth or settings
+	seq     map[string]int64 // each field's count of the user's edits, to set its value
+	last    *exchange        // what the last Send came to
+	title   string
+	problem string // why the file cannot be read or written
+}
+
+var sections = []struct{ key, title string }{
+	{"params", "Params"}, {"headers", "Headers"}, {"body", "Body"}, {"auth", "Auth"}, {"settings", "Settings"},
+}
+
+// openRequest opens a request file in its tab, or shows the tab it already has.
+func (a *app) openRequest(path string) {
+	for _, t := range a.tabs {
+		if t.path == path {
+			// the protocol has no request that brings a retained view's tab forward (vfront is for
+			// picture views only), so say where the request is
+			a.ext.Toast(a.rel(path) + " is already open in a tab")
+			return
+		}
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		a.fail("Cannot open the request: " + err.Error())
+		return
+	}
+	req, perr := ParseRequest(string(text))
+	t := &tab{path: path, req: req, written: string(text), section: "params", seq: map[string]int64{}}
+	if perr != nil {
+		t.problem = perr.Error() + ": fill in the URL, or open the file as text"
+	}
+	if req.BodyType != BodyNone && req.BodyType != "" {
+		t.section = "body"
+	}
+	t.title = a.tabTitle(t)
+	view, err := a.ext.TabView("form", t.title)
+	if err != nil {
+		a.fail("Cannot open a tab for the request: " + err.Error())
+		return
+	}
+	t.view = view
+	a.tabs[view] = t
+	a.current = view
+	a.showForm(t, "")
+}
+
+func (a *app) rel(path string) string {
+	if r, err := filepath.Rel(a.root, path); err == nil && !strings.HasPrefix(r, "..") {
+		return filepath.ToSlash(r)
+	}
+	return path
+}
+
+func (a *app) tabTitle(t *tab) string {
+	name := t.req.Name
+	if name == "" {
+		name = strings.TrimSuffix(filepath.Base(t.path), filepath.Ext(t.path))
+	}
+	return t.req.Method + " " + name
+}
+
+// showForm sends the tab's fields. A field keeps what the user typed unless the value sent names
+// the user's last edit of it; the field the user is typing in (editing) gets no value at all.
+func (a *app) showForm(t *tab, editing string) {
+	r := t.req
+	val := func(f *formField, v string) *formField {
+		if f.Key == editing {
+			return f
+		}
+		return f.Value(t.seq[f.Key], v)
+	}
+	field := newField
+	sending := a.flights[t.path] != nil
+
+	url := val(field("url", "text", 1, 8, "URL"), r.URL).Placeholder("https://example.com/path?name=value, with {{variables}}")
+	if miss := a.unresolved(r); len(miss) > 0 {
+		url.Msg("warning", "No value for "+braces(miss)+": "+a.envName()+". Send will not send it.")
+	}
+	send := field("send", "button", 1, 2, "Send").Primary()
+	if sending {
+		send = field("send", "button", 1, 2, "Cancel")
+	}
+	fields := []*formField{
+		val(field("method", "select", 1, 2, "Method"), r.Method).Options(methods...),
+		url, send,
+	}
+
+	info := a.rel(t.path) + " · a plain text file in the project"
+	if a.active != "" {
+		info += " · environment: " + a.active
+	} else {
+		info += " · no environment"
+	}
+	fields = append(fields, field("info", "label", 2, 12, info))
+	if t.problem != "" {
+		fields = append(fields, field("problem", "label", 3, 12, "").Msg("error", t.problem))
+	}
+
+	counts := map[string]int{"params": countLines(QueryLines(r.URL)), "headers": len(r.HeaderList())}
+	for _, s := range sections {
+		title := s.title
+		if n := counts[s.key]; n > 0 {
+			title = fmt.Sprintf("%s (%d)", title, n)
+		}
+		if s.key == "body" && r.BodyType != BodyNone && r.BodyType != "" {
+			title += " · " + r.BodyType
+		}
+		if s.key == "auth" && r.Auth.Type != AuthNone && r.Auth.Type != "" {
+			title += " · " + r.Auth.Type
+		}
+		if s.key == t.section {
+			title = "▸ " + title
+		}
+		fields = append(fields, field("sec."+s.key, "button", 4, 2, title))
+	}
+	fields = append(fields, field("text", "button", 4, 2, "Open as Text"))
+
+	switch t.section {
+	case "headers":
+		fields = append(fields, val(field("headers", "area", 5, 12, "Headers: Name: value, one a line; a line starting with # is off"), r.Headers).
+			Placeholder("Accept: application/json").Lines(8))
+	case "body":
+		typ := r.BodyType
+		if typ == "" {
+			typ = BodyNone
+		}
+		hint := map[string]string{
+			BodyNone: "The request has no body.",
+			BodyJSON: "Sent as application/json unless a Content-Type header says otherwise.",
+			BodyText: "Sent as text/plain unless a Content-Type header says otherwise.",
+			BodyForm: "name=value, one a line: sent as application/x-www-form-urlencoded.",
+		}[typ]
+		fields = append(fields,
+			val(field("bodytype", "select", 5, 3, "Body"), typ).Options(BodyNone, BodyJSON, BodyText, BodyForm),
+			field("bodyhint", "label", 5, 9, hint))
+		if typ != BodyNone {
+			fields = append(fields, val(field("body", "area", 6, 12, "Content"), r.Body).Lines(12))
+		}
+	case "auth":
+		typ := r.Auth.Type
+		if typ == "" {
+			typ = AuthNone
+		}
+		fields = append(fields, val(field("authtype", "select", 5, 3, "Auth"), typ).Options(AuthNone, AuthBearer, AuthBasic))
+		keep := "What you type here is saved in the request's file: keep a token or a password in an environment's secret and name it, as {{token}}."
+		switch typ {
+		case AuthBearer:
+			fields = append(fields, val(field("token", "text", 5, 9, "Token"), r.Auth.Token).Placeholder("{{token}}"),
+				field("authhint", "label", 6, 12, keep))
+		case AuthBasic:
+			fields = append(fields, val(field("user", "text", 5, 4, "User"), r.Auth.User),
+				val(field("password", "text", 5, 5, "Password"), r.Auth.Password).Placeholder("{{password}}"),
+				field("authhint", "label", 6, 12, keep))
+		default:
+			fields = append(fields, field("authhint", "label", 5, 9, "No Authorization header is added."))
+		}
+	case "settings":
+		timeout := ""
+		if r.Timeout > 0 {
+			timeout = strconv.Itoa(r.Timeout)
+		}
+		follow := "yes"
+		if r.NoRedirects {
+			follow = "no"
+		}
+		fields = append(fields, val(field("name", "text", 5, 6, "Name"), r.Name).Placeholder(strings.TrimSuffix(filepath.Base(t.path), filepath.Ext(t.path))),
+			val(field("timeout", "number", 5, 3, "Timeout, seconds"), timeout).Placeholder(strconv.Itoa(defaultTimeout)).Record("range 1 3600 1", nil),
+			val(field("redirects", "check", 5, 3, "Follow redirects"), follow))
+	default:
+		fields = append(fields, val(field("params", "area", 5, 12, "Query parameters: name=value, one a line (they are the URL's ?query)"), QueryLines(r.URL)).
+			Placeholder("expand=team").Lines(6))
+	}
+
+	if vars := a.varsLine(r); vars != "" {
+		fields = append(fields, field("vars", "label", 7, 12, vars))
+	}
+	status := "Not sent yet. The response shows in the Response view."
+	sev := ""
+	switch {
+	case sending:
+		status = "Sending…"
+	case t.last != nil && t.last.err != nil:
+		status, sev = t.last.err.Error(), "error"
+	case t.last != nil:
+		status = t.last.summary() + " · " + t.last.resp.At.Format("15:04:05") + " · in the Response view"
+	}
+	st := field("status", "label", 8, 12, status)
+	if sev != "" {
+		st = field("status", "label", 8, 12, "").Msg(sev, status)
+	}
+	fields = append(fields, st)
+
+	p := flintext.NewPatch()
+	if title := a.tabTitle(t); title != t.title {
+		t.title = title
+		p.Title(title)
+	}
+	formOp(p, fields)
+	if _, err := a.ext.PatchView(t.view, p); err != nil {
+		a.ext.Logf("form %s: %v", t.path, err)
+	}
+}
+
+// varsLine says where the request's variables come from.
+func (a *app) varsLine(r *Request) string {
+	env := a.env()
+	var parts []string
+	for _, n := range Refs(strings.Join([]string{r.URL, r.Headers, r.Body, r.Auth.Token, r.Auth.User, r.Auth.Password}, "\n")) {
+		if _, ok := dynamic(n); ok {
+			continue
+		}
+		v, ok := env.Var(n)
+		switch {
+		case !ok:
+			parts = append(parts, "{{"+n+"}} has no value")
+		case v.Secret:
+			parts = append(parts, "{{"+n+"}} = a secret in your keychain")
+		default:
+			parts = append(parts, "{{"+n+"}} = "+v.Value)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	from := "Variables"
+	if env != nil {
+		from = "From " + env.Name
+	}
+	return from + ": " + strings.Join(parts, " · ")
+}
+
+// formEvent is what the user did in a request tab.
+func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
+	switch ev.Kind {
+	case "visible":
+		if ev.On {
+			a.current = t.view
+		} else if a.current == t.view {
+			a.current = 0
+		}
+	case "closed":
+		delete(a.tabs, t.view)
+		if a.current == t.view {
+			a.current = 0
+		}
+	case "submit":
+		if ev.Key == "url" {
+			a.send(t.path, t.req, false)
+		}
+	case "press":
+		switch {
+		case ev.Key == "send":
+			a.send(t.path, t.req, false)
+		case ev.Key == "text":
+			a.ext.Open(t.path, flintext.Pos{})
+		case strings.HasPrefix(ev.Key, "sec."):
+			t.section = strings.TrimPrefix(ev.Key, "sec.")
+			a.showForm(t, "")
+		}
+	case "change":
+		t.seq[ev.Key] = ev.Seq
+		v := string(ev.Body)
+		r := t.req
+		switch ev.Key {
+		case "method":
+			r.Method = v
+		case "url":
+			r.URL = oneLine(v)
+		case "params":
+			r.URL = WithQueryLines(r.URL, v)
+		case "headers":
+			r.Headers = v
+		case "bodytype":
+			r.BodyType = v
+		case "body":
+			r.Body = v
+		case "authtype":
+			r.Auth.Type = v
+		case "token":
+			r.Auth.Token = v
+		case "user":
+			r.Auth.User = v
+		case "password":
+			r.Auth.Password = v
+		case "name":
+			r.Name = oneLine(v)
+		case "timeout":
+			r.Timeout, _ = strconv.Atoi(strings.TrimSpace(v))
+		case "redirects":
+			r.NoRedirects = v != "yes"
+		default:
+			return
+		}
+		a.save(t)
+		a.showForm(t, ev.Key)
+	}
+}
+
+// save writes the tab's request to its file.
+func (a *app) save(t *tab) {
+	text := t.req.Format()
+	if text == t.written {
+		return
+	}
+	if err := writeFile(t.path, text); err != nil {
+		t.problem = "Not saved: " + err.Error()
+		return
+	}
+	t.problem, t.written = "", text
+}
+
+// reloadTabs reads again the files of open tabs that changed on disk (edited as text, by Git, by
+// another program): the tab shows the file.
+func (a *app) reloadTabs() {
+	for _, t := range a.tabs {
+		text, err := os.ReadFile(t.path)
+		if err != nil || string(text) == t.written {
+			continue
+		}
+		req, perr := ParseRequest(string(text))
+		t.req, t.written, t.problem = req, string(text), ""
+		if perr != nil {
+			t.problem = perr.Error() + ": fill in the URL, or open the file as text"
+		}
+		a.showForm(t, "")
+	}
+}
