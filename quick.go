@@ -43,14 +43,6 @@ func (a *app) needProject() bool {
 	return true
 }
 
-func (a *app) askNewRequest() {
-	if !a.needProject() {
-		return
-	}
-	a.ask("request", flintext.QuickInput("New Request").Placeholder("get user, or users/get user to put it in a collection; invoices.graphql for GraphQL").
-		Prompt("The request is saved as a .http (or .graphql) file under .flint/api/"))
-}
-
 func (a *app) askNewEnvironment() {
 	if !a.needProject() {
 		return
@@ -159,7 +151,25 @@ func (a *app) QuickEvent(ext *flintext.Ext, ev flintext.QuickEvent) {
 	}
 	switch s.kind {
 	case "request":
-		a.newRequest(text)
+		a.newRequest(s.name, text+strings.TrimPrefix(s.env, ".http"))
+	case "request-kind":
+		if id != "" {
+			a.askNewRequestName(s.name, id)
+		}
+	case "collection":
+		a.newCollection(text)
+	case "folder":
+		a.newFolder(s.name, text)
+	case "rename":
+		a.rename(s.name, text)
+	case "move":
+		if dir, ok := strings.CutPrefix(id, "to:"); ok {
+			a.move(s.name, dir)
+		}
+	case "delete":
+		if id == "yes" {
+			a.remove(s.name)
+		}
 	case "environment":
 		a.newEnvironment(text)
 	case "use":
@@ -205,14 +215,16 @@ func (a *app) QuickEvent(ext *flintext.Ext, ev flintext.QuickEvent) {
 	}
 }
 
-// newRequest makes a request file from a name ("collection/name" puts it in a folder) and opens it.
-func (a *app) newRequest(name string) {
-	if name == "" {
+// newRequest makes a request file in a folder (base, under .flint/api/; "" is that folder itself)
+// from a name ("folder/name" puts it in a folder below; ".graphql" or ".grpc" at its end says
+// the kind) and opens it.
+func (a *app) newRequest(base, name string) {
+	if name == "" || strings.HasPrefix(name, ".") || base != "" && a.abs(base) == "" {
 		return
 	}
 	parts := strings.Split(filepath.ToSlash(name), "/")
 	title := strings.TrimSpace(parts[len(parts)-1])
-	dir := a.root
+	dir := filepath.Join(a.root, filepath.FromSlash(base))
 	for _, p := range parts[:len(parts)-1] {
 		if p = slug(p); p != "" {
 			dir = filepath.Join(dir, p)
@@ -234,8 +246,10 @@ func (a *app) newRequest(name string) {
 	url := "https://example.com/"
 	if _, ok := a.env().Var("base"); ok {
 		url = "{{base}}/"
+	} else if _, ok := a.effective(path, &Request{}).vars["base"]; ok {
+		url = "{{base}}/" // the collection's
 	}
-	req := &Request{Kind: KindHTTP, Name: title, Method: "GET", URL: url, BodyType: BodyNone, Auth: Auth{Type: AuthNone}}
+	req := &Request{Kind: KindHTTP, Name: title, Method: "GET", URL: url, BodyType: BodyNone}
 	if ext == ".graphql" {
 		req.Kind, req.Method, req.URL = KindGraphQL, "POST", url+"graphql"
 	}

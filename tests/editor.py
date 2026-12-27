@@ -314,8 +314,9 @@ class Editor(Harness):
         self.assertEqual(len([l for l in out if ' kind=form ' in l]), 1, out)
         self.assertIn('toast=users/get-user.http is already open in a tab', out)
 
-    def test_a_new_request_is_a_file_in_its_collection(self):
-        out = self.run_editor(['cmd api.new_request', 'wait 300', 'type billing/List Invoices', 'key Return', 'wait 600',
+    def test_a_new_request_is_a_file_in_its_folder(self):
+        # the kind is asked first (HTTP is the first of the list), then the name
+        out = self.run_editor(['cmd api.new_request', 'wait 300', 'key Return', 'wait 400', 'type billing/List Invoices', 'key Return', 'wait 600',
                                'print-views', 'print-view requests'])
         path = self.api / 'billing/list-invoices.http'
         self.assertEqual(path.read_text(), '### List Invoices\nGET {{base}}/\n')

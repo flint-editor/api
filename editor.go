@@ -126,7 +126,8 @@ func (a *app) showForm(t *tab, editing string) {
 	sending := a.flights[t.path] != nil
 
 	url := val(field("url", "text", 1, 8, "URL"), r.URL).Placeholder("https://example.com/path?name=value, with {{variables}}")
-	if miss := a.unresolved(r); len(miss) > 0 {
+	eff := a.effective(t.path, r) // with what its collection and folders give it
+	if miss := a.unresolved(eff); len(miss) > 0 {
 		url.Msg("warning", "No value for "+braces(miss)+": "+a.envName()+". Send will not send it.")
 	}
 	send := field("send", "button", 1, 2, "Send").Primary()
@@ -172,6 +173,13 @@ func (a *app) showForm(t *tab, editing string) {
 		}
 		if s.key == "auth" && r.Auth.Type != AuthNone && r.Auth.Type != "" {
 			title += " · " + r.Auth.Type
+		} else if s.key == "auth" && r.Auth.Type == "" && eff.Auth.Type != "" && eff.Auth.Type != AuthNone {
+			title += " · inherited"
+		}
+		if s.key == "headers" {
+			if n := countInherited(eff, false); n > 0 {
+				title += fmt.Sprintf(" +%d", n)
+			}
 		}
 		if s.key == t.section {
 			title = "▸ " + title
@@ -191,6 +199,16 @@ func (a *app) showForm(t *tab, editing string) {
 			label, hint = "Metadata: name: value, one a line; a line starting with # is off", "x-request-id: {{$uuid}}"
 		}
 		fields = append(fields, val(field("headers", "area", 5, 12, label), r.Headers).Placeholder(hint).Lines(8))
+		row := 6
+		for _, o := range eff.inherit {
+			if o.What != "Authorization" {
+				fields = append(fields, field(fmt.Sprintf("inherited%d", row), "label", row, 12, o.What+": "+o.Value+" · from "+o.From))
+				row++
+			}
+		}
+		if row > 6 {
+			fields = append(fields, field("inheritedhint", "label", row, 12, "Those come with every request there. One named here is this request's own; a line \"# Name: value\" here leaves it out."))
+		}
 	case "body":
 		typ := r.BodyType
 		if typ == "" {
@@ -210,10 +228,27 @@ func (a *app) showForm(t *tab, editing string) {
 		}
 	case "auth":
 		typ := r.Auth.Type
-		if typ == "" {
+		opts := []string{AuthNone, AuthBearer, AuthBasic}
+		if a.authAbove(t.path) {
+			// a collection or folder above has an auth: the request may take it, or say its own
+			opts = append([]string{authInherit}, opts...)
+			if typ == "" {
+				typ = authInherit
+			}
+		} else if typ == "" {
 			typ = AuthNone
 		}
-		fields = append(fields, val(field("authtype", "select", 5, 3, "Auth"), typ).Options(AuthNone, AuthBearer, AuthBasic))
+		fields = append(fields, val(field("authtype", "select", 5, 3, "Auth"), typ).Options(opts...))
+		if typ == authInherit {
+			text := "Nothing above says an auth: no Authorization header is added."
+			for _, o := range eff.inherit {
+				if o.What == "Authorization" {
+					text = "Authorization · " + o.Value + " · from " + o.From
+				}
+			}
+			fields = append(fields, field("authhint", "label", 5, 9, text))
+			break
+		}
 		keep := "What you type here is saved in the request's file: keep a token or a password in an environment's secret and name it, as {{token}}."
 		switch typ {
 		case AuthBearer:
@@ -249,7 +284,7 @@ func (a *app) showForm(t *tab, editing string) {
 			Placeholder("expand=team").Lines(6))
 	}
 
-	if vars := a.varsLine(r); vars != "" {
+	if vars := a.varsLine(eff); vars != "" {
 		fields = append(fields, field("vars", "label", 190, 12, vars))
 	}
 	status := "Not sent yet. The response shows in the Response view."
@@ -290,7 +325,10 @@ func (a *app) varsLine(r *Request) string {
 			continue
 		}
 		v, ok := env.Var(n)
+		val, inherited := r.vars[n]
 		switch {
+		case !ok && inherited:
+			parts = append(parts, "{{"+n+"}} = "+val+" (from "+r.varFrom[n]+")")
 		case !ok:
 			parts = append(parts, "{{"+n+"}} has no value")
 		case v.Secret:
@@ -389,6 +427,9 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 			r.Body = v
 		case "authtype":
 			r.Auth.Type = v
+			if v == authInherit || v == AuthNone && !a.authAbove(t.path) {
+				r.Auth = Auth{} // nothing to say: no "# @auth" line in the file
+			}
 		case "token":
 			r.Auth.Token = v
 		case "user":
@@ -443,6 +484,7 @@ func (a *app) save(t *tab) {
 // reloadTabs reads again the files of open tabs that changed on disk (edited as text, by Git, by
 // another program): the tab shows the file.
 func (a *app) reloadTabs() {
+	a.reloadSettings()
 	for _, t := range a.tabs {
 		text, err := os.ReadFile(t.path)
 		if err != nil || string(text) == t.written {
@@ -509,4 +551,31 @@ func (a *app) showStatus() {
 	if err != nil {
 		a.ext.Logf("status item: %v", err)
 	}
+}
+
+const authInherit = "inherit"
+
+// authAbove: a collection or folder above the request file says an auth.
+func (a *app) authAbove(path string) bool {
+	rel, err := filepath.Rel(a.root, path)
+	if a.root == "" || err != nil {
+		return false
+	}
+	for _, l := range chain(a.levels, filepath.ToSlash(rel)) {
+		if l.d.Auth.Type != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// countInherited is how many headers (or with auth, also the auth) a request has from above.
+func countInherited(r *Request, auth bool) int {
+	n := 0
+	for _, o := range r.inherit {
+		if auth || o.What != "Authorization" {
+			n++
+		}
+	}
+	return n
 }

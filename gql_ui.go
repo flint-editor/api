@@ -85,7 +85,7 @@ func (a *app) knownSchema(path string, r *Request) (s *Schema, info string) {
 		}
 		return s, fmt.Sprintf("Schema: %d types, from %s", typeCount(s), r.SchemaFile)
 	}
-	url, miss := Substitute(strings.TrimSpace(r.URL), a.lookup(a.env(), nil, false))
+	url, miss := Substitute(strings.TrimSpace(r.URL), a.lookup(a.effective(path, r), a.env(), nil, false))
 	if len(miss) > 0 {
 		return nil, "No schema: the URL has no value for " + braces(miss)
 	}
@@ -140,7 +140,7 @@ func (a *app) loadSchema(t *tab, ask bool) {
 	if t.loading {
 		return
 	}
-	if miss := a.unresolved(r); len(miss) > 0 {
+	if miss := a.unresolved(a.effective(t.path, r)); len(miss) > 0 {
 		t.schemaInfo = "No schema: no value for " + braces(miss) + " (" + a.envName() + ")"
 		a.showForm(t, "")
 		a.showBuilder(false)
@@ -149,7 +149,7 @@ func (a *app) loadSchema(t *tab, ask bool) {
 	t.loading = true
 	a.showForm(t, "")
 	a.showBuilder(false)
-	ask2 := *r
+	ask2 := *a.effective(t.path, r)
 	ask2.Query, ask2.Variables = introspectionQuery, ""
 	env, path := a.env(), t.path
 	go func() {
@@ -163,7 +163,7 @@ func (a *app) loadSchema(t *tab, ask bool) {
 			err = &missingError{names: missing, env: a.envName(), secret: true}
 		} else {
 			var p *Prepared
-			p, _, err = Prepare(&ask2, a.lookup(env, secrets, false))
+			p, _, err = Prepare(&ask2, a.lookup(&ask2, env, secrets, false))
 			if err == nil {
 				url = p.URL
 				var resp *Response
@@ -196,7 +196,7 @@ func (a *app) loadSchema(t *tab, ask bool) {
 			if o.req.Kind != KindGraphQL || o.req.SchemaFile != "" {
 				continue
 			}
-			u, miss := Substitute(strings.TrimSpace(o.req.URL), a.lookup(a.env(), nil, false))
+			u, miss := Substitute(strings.TrimSpace(o.req.URL), a.lookup(a.effective(o.path, o.req), a.env(), nil, false))
 			if o.path == path || len(miss) == 0 && sameURL(u, url) {
 				o.schema, o.schemaInfo = e.schema, e.info
 				a.showForm(o, "")

@@ -89,7 +89,7 @@ func (a *app) grpcKnown(path string, r *Request) (*protoregistry.Files, string) 
 		return files, servicesInfo(files, "from "+r.ProtoFile)
 	}
 	none := "No services yet: Load Services asks the server (reflection), or name a .proto file in Settings"
-	addr, miss := Substitute(strings.TrimSpace(r.URL), a.lookup(a.env(), nil, false))
+	addr, miss := Substitute(strings.TrimSpace(r.URL), a.lookup(a.effective(path, r), a.env(), nil, false))
 	if len(miss) > 0 {
 		return nil, "No services: the address has no value for " + braces(miss)
 	}
@@ -149,14 +149,14 @@ func (a *app) loadServices(t *tab) {
 		a.showForm(t, "")
 		return
 	}
-	if miss := a.unresolved(r); len(miss) > 0 {
+	if miss := a.unresolved(a.effective(t.path, r)); len(miss) > 0 {
 		t.schemaInfo = "No services: no value for " + braces(miss) + " (" + a.envName() + ")"
 		a.showForm(t, "")
 		return
 	}
 	t.loading, t.schemaInfo = true, ""
 	a.showForm(t, "")
-	ask, env, path := *r, a.env(), t.path
+	ask, env, path := *a.effective(t.path, r), a.env(), t.path
 	go func() {
 		ctx := context.Background()
 		secrets, missing := a.secrets(ctx, env, &ask)
@@ -165,7 +165,7 @@ func (a *app) loadServices(t *tab) {
 			err = &missingError{names: missing, env: a.envName(), secret: true}
 		} else {
 			var p *Prepared
-			if p, _, err = Prepare(&ask, a.lookup(env, secrets, false)); err == nil {
+			if p, _, err = Prepare(&ask, a.lookup(&ask, env, secrets, false)); err == nil {
 				_, err = a.reflectInto(ctx, p)
 			}
 		}
@@ -193,7 +193,7 @@ func (a *app) grpcTop(t *tab, val func(*formField, string) *formField, send *for
 		titles[i] = tt.title
 	}
 	addr := val(newField("url", "text", 1, 6, "Address"), r.URL).Placeholder("host:port, with {{variables}}")
-	if miss := a.unresolved(r); len(miss) > 0 {
+	if miss := a.unresolved(a.effective(t.path, r)); len(miss) > 0 {
 		addr.Msg("warning", "No value for "+braces(miss)+": "+a.envName()+". Send will not send it.")
 	}
 	fields := []*formField{

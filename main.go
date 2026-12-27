@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -60,11 +61,14 @@ type app struct {
 	docs    map[flintext.Doc]string
 
 	flights            map[string]*flight
-	schemas            map[string]*schemaEntry // GraphQL schemas by endpoint URL
-	grpc               map[string]*grpcEntry   // gRPC descriptors a server\'s reflection gave, by address
-	envSig             string                  // the environments as the tabs last showed them
-	tabKey, statusText string                  // the context key and the status item as they were last sent
-	hist               map[string][]*exchange  // newest first
+	schemas            map[string]*schemaEntry   // GraphQL schemas by endpoint URL
+	grpc               map[string]*grpcEntry     // gRPC descriptors a server\'s reflection gave, by address
+	levels             map[string]*level         // the folders that have a collection or folder file, by path under .flint/api/
+	colTabs            map[flintext.View]*colTab // the settings tabs of collections and folders
+	dirs               []string                  // every folder under .flint/api/, with slashes
+	envSig             string                    // the environments as the tabs last showed them
+	tabKey, statusText string                    // the context key and the status item as they were last sent
+	hist               map[string][]*exchange    // newest first
 	shown              *exchange
 	part               string
 
@@ -74,7 +78,7 @@ type app struct {
 }
 
 func main() {
-	a := &app{tabs: map[flintext.View]*tab{}, docs: map[flintext.Doc]string{}, flights: map[string]*flight{}, schemas: map[string]*schemaEntry{}, grpc: map[string]*grpcEntry{},
+	a := &app{tabs: map[flintext.View]*tab{}, docs: map[flintext.Doc]string{}, flights: map[string]*flight{}, schemas: map[string]*schemaEntry{}, grpc: map[string]*grpcEntry{}, colTabs: map[flintext.View]*colTab{},
 		hist: map[string][]*exchange{}, part: "body"}
 	err := flintext.RunWith([]string{flintext.FeatureCommandArgs, flintext.FeatureViewTree, flintext.FeatureViewForm,
 		flintext.FeatureViewDoc, flintext.FeatureQuickInput, flintext.FeatureNotify, flintext.FeatureProgress,
@@ -118,9 +122,19 @@ func (a *app) Invoke(ext *flintext.Ext, inv flintext.Invocation) {
 	if inv.From != flintext.FromRef {
 		arg = ""
 	}
+	if key, ok := strings.CutPrefix(inv.Name(), "row_"); ok {
+		// an item of a sidebar row's menu: the body's first line is "item VIEW ID"
+		line, _, _ := strings.Cut(string(inv.Body), "\n")
+		if f := strings.SplitN(line, " ", 3); inv.From == flintext.FromMenu && len(f) == 3 && f[0] == "item" {
+			a.rowAction(key, f[2])
+		}
+		return
+	}
 	switch inv.Name() {
+	case "new_collection":
+		a.askNewCollection()
 	case "new_request":
-		a.askNewRequest()
+		a.askNewRequestIn("")
 	case "new_environment":
 		a.askNewEnvironment()
 	case "send":
@@ -286,7 +300,7 @@ func (a *app) fail(msg string) {
 
 // scan reads .flint/api/: the request files and the environments, then the sidebar.
 func (a *app) scan() {
-	a.entries, a.envs = nil, nil
+	a.entries, a.envs, a.levels, a.dirs = nil, nil, map[string]*level{}, nil
 	if a.root != "" {
 		filepath.WalkDir(a.root, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
@@ -297,6 +311,16 @@ func (a *app) scan() {
 			if d.IsDir() {
 				if rel == "environments" || strings.HasPrefix(d.Name(), ".") && rel != "." {
 					return filepath.SkipDir
+				}
+				if rel != "." {
+					a.dirs = append(a.dirs, rel)
+				}
+				return nil
+			}
+			if name := d.Name(); name == collectionFile && !strings.Contains(path.Dir(rel), "/") && path.Dir(rel) != "." ||
+				name == folderFile && strings.Contains(path.Dir(rel), "/") {
+				if text, err := os.ReadFile(p); err == nil {
+					a.levels[path.Dir(rel)] = &level{dir: path.Dir(rel), file: p, d: ParseDefaults(string(text))}
 				}
 				return nil
 			}
@@ -344,8 +368,14 @@ func (a *app) scan() {
 	}
 	a.showSidebar()
 	a.showStatus()
-	// an environment added, removed or changed shows in every tab: its switcher, the values
+	// an environment or a collection's file added, removed or changed shows in every tab: its
+	// switcher, the values, what is inherited
 	sig := a.active
+	for _, dir := range a.dirs {
+		if l := a.levels[dir]; l != nil {
+			sig += "\x02" + dir + "\x02" + l.d.Format()
+		}
+	}
 	for _, e := range a.envs {
 		sig += "\x00" + e.Name
 		for _, v := range e.Vars {
@@ -450,13 +480,31 @@ func writeFile(path, text string) error {
 
 // lookup gives the variables of the environment in use; secrets holds the values of its secrets,
 // and mask shows a secret as its {{name}} instead (for what is drawn).
-func (a *app) lookup(env *Env, secrets map[string]string, mask bool) Lookup {
-	return func(name string) (string, bool) {
+func (a *app) lookup(r *Request, env *Env, secrets map[string]string, mask bool) Lookup {
+	depth := 0
+	var look Lookup
+	look = func(name string) (string, bool) {
 		if v, ok := dynamic(name); ok {
 			return v, true
 		}
 		v, ok := env.Var(name)
 		if !ok {
+			// not the environment's: the request's folder or collection may have it
+			if r != nil {
+				if val, ok := r.vars[name]; ok {
+					// its value may name the environment's variables: "endpoint = {{base}}/graphql"
+					if !strings.Contains(val, "{{") {
+						return val, true
+					}
+					if depth >= 4 {
+						return "", false // made of itself
+					}
+					depth++
+					out, miss := Substitute(val, look)
+					depth--
+					return out, len(miss) == 0
+				}
+			}
 			return "", false
 		}
 		if v.Secret {
@@ -468,21 +516,43 @@ func (a *app) lookup(env *Env, secrets map[string]string, mask bool) Lookup {
 		}
 		return v.Value, true
 	}
+	return look
 }
 
 // unresolved is the variables a request uses that the environment in use has no entry for.
 func (a *app) unresolved(r *Request) []string {
 	env := a.env()
 	var out []string
-	for _, n := range Refs(varText(r)) {
-		if _, ok := dynamic(n); ok {
-			continue
-		}
-		if _, ok := env.Var(n); !ok {
-			out = append(out, n)
+	seen := map[string]bool{}
+	var check func(text string, depth int)
+	check = func(text string, depth int) {
+		for _, n := range Refs(text) {
+			if _, ok := dynamic(n); ok || seen[n] {
+				continue
+			}
+			seen[n] = true
+			if _, ok := env.Var(n); ok {
+				continue
+			}
+			if val, ok := r.vars[n]; ok && depth < 4 {
+				check(val, depth+1) // a collection's variable may name others
+			} else {
+				out = append(out, n)
+			}
 		}
 	}
+	check(varText(r), 0)
 	return out
+}
+
+// effective is a request with what its collection and folders give it (see Inherit): what is
+// checked, shown as sent, and sent.
+func (a *app) effective(path string, r *Request) *Request {
+	rel, err := filepath.Rel(a.root, path)
+	if a.root == "" || err != nil || strings.HasPrefix(rel, "..") {
+		return Inherit(r, nil)
+	}
+	return Inherit(r, chain(a.levels, filepath.ToSlash(rel)))
 }
 
 // varText is the parts of a request where {{variables}} are filled.
@@ -537,6 +607,7 @@ func (a *app) send(path string, req *Request, curl bool) {
 			}
 		}
 	}
+	req = a.effective(path, req)
 	if miss := a.unresolved(req); len(miss) > 0 {
 		x.err = &missingError{names: miss, env: a.envName()}
 		a.finish(x, nil, curl)
@@ -571,13 +642,13 @@ func (a *app) send(path string, req *Request, curl bool) {
 		secrets, missing := a.secrets(ctx, env, &copyReq)
 		var resp *Response
 		var err error
-		shown, _, _ := Prepare(&copyReq, a.lookup(env, secrets, true))
+		shown, _, _ := Prepare(&copyReq, a.lookup(&copyReq, env, secrets, true))
 		if len(missing) > 0 {
 			err = &missingError{names: missing, env: a.envName(), secret: true}
 		} else {
 			var p *Prepared
 			var miss []string
-			p, miss, err = Prepare(&copyReq, a.lookup(env, secrets, false))
+			p, miss, err = Prepare(&copyReq, a.lookup(&copyReq, env, secrets, false))
 			switch {
 			case len(miss) > 0:
 				err = &missingError{names: miss, env: a.envName()}
@@ -623,7 +694,11 @@ func (a *app) streamed(x *exchange, fl *flight, shown *Prepared, r *Response) {
 // first), and the names of those that have none. It is called without the lock held.
 func (a *app) secrets(ctx context.Context, env *Env, r *Request) (secrets map[string]string, missing []string) {
 	secrets = map[string]string{}
-	for _, n := range Refs(varText(r)) {
+	text := varText(r)
+	for _, val := range r.vars { // a collection's variable may name a secret
+		text += "\n" + val
+	}
+	for _, n := range Refs(text) {
 		if v, ok := env.Var(n); ok && v.Secret {
 			val, found, err := a.ext.SecretGetContext(ctx, secretKey(a.project, env.Name, n))
 			if err != nil || !found {
@@ -764,6 +839,8 @@ func (a *app) ViewEvent(ext *flintext.Ext, view flintext.View, ev flintext.Retai
 	default:
 		if t := a.tabs[view]; t != nil {
 			a.formEvent(t, ev)
+		} else if t := a.colTabs[view]; t != nil {
+			a.settingsEvent(t, ev)
 		}
 	}
 }

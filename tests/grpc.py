@@ -94,6 +94,22 @@ class Calls(Harness):
 
     # ---- the tests
 
+    def test_a_call_has_its_collections_metadata_auth_and_variables(self):
+        (self.api / 'greeter').mkdir()
+        (self.api / 'greeter/collection.api').write_text(
+            '### Greeter\n# @auth bearer {{token}}\n\n[metadata]\nx-team: core\nx-trace: collection\n\n[variables]\nwho = Lin\nname = unused\n')
+        hello = self.api / 'greeter/hello.grpc'
+        hello.write_text('# @tls off\nGRPC {{grpc}}/demo.v1.Greeter/SayHello\nx-trace: own\n\n{"name": "{{who}} and {{name}}"}\n')
+        out = self.run_editor(['move 300 300', 'view-item-menu flint-editor/api.requests r:greeter/hello.grpc request', 'menu-pick Send',
+                               'wait 1500', 'print-docview response'])
+        # the collection's variable, and the environment's over the collection's of the same name
+        self.assertIn('"Hello,LinandAda"', self.doc_text(out))
+        call, = self.calls()
+        self.assertIn('authorization="Bearer abc"', call)   # the collection's auth
+        self.assertIn('x-team="core"', call)                # its metadata
+        self.assertIn('x-trace="own"', call)                # the request's own over the collection's
+        self.assertNotIn('collection', call)
+
     def test_a_unary_call_is_made_with_the_environment_and_shown(self):
         acts = self.open_tab(self.hello)
         view, f = self.fields(acts)

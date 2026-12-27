@@ -54,7 +54,7 @@ var methods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS
 
 // Auth is the request's "# @auth" setting.
 type Auth struct {
-	Type     string // AuthNone, AuthBearer, AuthBasic
+	Type     string // AuthBearer, AuthBasic; AuthNone says "none" and "" says nothing (a collection may)
 	Token    string // bearer
 	User     string // basic
 	Password string // basic
@@ -85,6 +85,11 @@ type Request struct {
 	RPC       string // "package.Service/Method"
 	TLS       string // "# @tls off|insecure": "" is TLSOn
 	ProtoFile string // "# @proto PATH": the service's .proto file, instead of server reflection
+
+	// what Inherit added from the request's collection and folders (not in the file)
+	inherit []origin
+	vars    map[string]string // their variables: the environment's win over them
+	varFrom map[string]string // each one's level
 }
 
 // KV is a name and a value (a header, a query parameter, a form field).
@@ -153,7 +158,7 @@ func ParseFile(name, text string) (*Request, error) {
 
 // ParseRequest reads an HTTP request file.
 func ParseRequest(text string) (*Request, error) {
-	r := &Request{Kind: KindHTTP, Auth: Auth{Type: AuthNone}}
+	r := &Request{Kind: KindHTTP}
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	i, bodyType := 0, ""
 	for ; i < len(lines); i++ {
@@ -235,8 +240,10 @@ func parseAuth(val string) Auth {
 	case AuthBasic:
 		user, pass, _ := strings.Cut(rest, " ")
 		return Auth{Type: AuthBasic, User: user, Password: strings.TrimSpace(pass)}
+	case AuthNone:
+		return Auth{Type: AuthNone} // said so: nothing is inherited
 	}
-	return Auth{Type: AuthNone}
+	return Auth{}
 }
 
 // Format is the request as its file's text.
@@ -249,6 +256,8 @@ func (r *Request) Format() string {
 		b.WriteString(n + "\n")
 	}
 	switch r.Auth.Type {
+	case AuthNone:
+		b.WriteString("# @auth none\n")
 	case AuthBearer:
 		b.WriteString("# @auth bearer " + oneLine(r.Auth.Token) + "\n")
 	case AuthBasic:

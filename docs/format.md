@@ -4,19 +4,24 @@ Everything the API client knows is plain text in your project, under `.flint/api
 
 ```
 .flint/api/
-  health.http                 a request
-  users/                      a folder is a collection
+  health.http                 a request in no collection
+  users/                      a collection: a folder at the top with a collection.api file
+    collection.api            its name, and what its requests inherit
     get-user.http
-    create-user.http
     team.graphql              a GraphQL request
     hello.grpc                a gRPC request
+    admin/                    a folder of the collection
+      folder.api              what the requests in this folder inherit (optional)
+      list-admins.http
   environments/
     local.env                 an environment
     staging.env
 ```
 
 Commit them with the code they call. The kind of a request is its file's extension: `.http` is an
-HTTP request, `.graphql` (or `.gql`) a GraphQL request, `.grpc` a gRPC request.
+HTTP request, `.graphql` (or `.gql`) a GraphQL request, `.grpc` a gRPC request. A collection or a
+folder holds the three kinds side by side. A request directly under `.flint/api/`, or in a folder
+that has no `collection.api`, is sent as its own file says.
 
 ## A request: `NAME.http`
 
@@ -35,7 +40,7 @@ Accept: application/json
 | Part | Meaning |
 | --- | --- |
 | `### NAME` | the request's name in the sidebar and on its tab; without it, the file's name |
-| `# @auth none` \| `bearer TOKEN` \| `basic USER PASSWORD` | adds an `Authorization` header, unless the request has one |
+| `# @auth none` \| `bearer TOKEN` \| `basic USER PASSWORD` | adds an `Authorization` header, unless the request has one. Without the line the request has the auth of its folder or collection, if they say one; `none` says there is none whatever they say |
 | `# @body none` \| `json` \| `text` \| `form` | the body's type; left out, a body that starts with `{` or `[` is `json` and any other is `text` |
 | `# @timeout SECONDS` | how long the whole exchange may take; 30 without it |
 | `# @redirects off` | a redirect is shown as the response, not followed (up to 10 are followed otherwise) |
@@ -128,6 +133,53 @@ the messages one after another; they are sent in order. No message is an empty o
 
 `{{name}}` is filled in the address, the method, the metadata, the auth and the message.
 
+## A collection: `collection.api`, and a folder's `folder.api`
+
+A folder directly under `.flint/api/` with a `collection.api` file is a collection. A folder
+inside a collection may have a `folder.api` file of the same form. The file says the name and
+what every request below it has without saying so itself:
+
+```
+### Billing
+# The billing service. Ask the platform team for a token.
+# @auth bearer {{token}}
+
+[headers]
+Accept: application/json
+X-Team: core
+# X-Debug: 1
+
+[variables]
+base = https://billing.example.com
+invoices = {{base}}/v1/invoices
+```
+
+| Line | Means |
+| --- | --- |
+| `### NAME` | the collection's (or folder's) name in the sidebar; without it, the folder's name |
+| `# text` | the description |
+| `# @auth none` \| `bearer TOKEN` \| `basic USER PASSWORD` | the auth of the requests below. Without the line nothing is said here |
+| `[headers]`, then `Name: value` lines | headers of the requests below; for a gRPC request they are its metadata (`[metadata]` is the same block). A line that starts with `#` is off |
+| `[variables]`, then `name = value` lines | variables of the requests below, used as `{{name}}`. A value may use other variables |
+
+Every part is optional, and so is the file: without it a folder is only a folder.
+
+**Which value is used.** For a header (by its name, whatever its case) and for the auth:
+
+1. the request's own, then
+2. its folder's `folder.api` (the nearest folder first, where folders are nested), then
+3. its collection's `collection.api`.
+
+A header that the request has switched off (`# Accept: …`) is not inherited either, and a request
+with `# @auth none` has no auth. For a variable the environment in use comes first, then the
+folder's, then the collection's: an environment says where a collection's requests go today, the
+collection what they share. Secrets belong to environments: name one in a collection's auth or
+variables (`{{token}}`), do not write its value there.
+
+The request's tab shows what comes from above and from where: under Headers a line a header
+(`X-Team: core · from collection Billing`), under Auth `Authorization · bearer {{token}} · from
+collection Billing`, and beside a variable's value `(from folder invoices)`.
+
 ## An environment: `environments/NAME.env`
 
 ```ini
@@ -145,7 +197,8 @@ id = 42
 ## Variables
 
 `{{name}}` in a request's URL, headers, body or auth is replaced by the value the environment in
-use gives `name`. A request that uses a name without a value is not sent, and its tab says which.
+use gives `name`, or else by the value its folder or its collection gives it (see above). A
+request that uses a name without a value is not sent, and its tab says which.
 
 Two names are built in: `{{$timestamp}}` (the time in Unix seconds) and `{{$uuid}}` (a random
 UUID), new for every send.

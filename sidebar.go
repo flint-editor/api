@@ -43,11 +43,21 @@ func (a *app) showSidebar() {
 	for _, e := range a.envs {
 		fmt.Fprintf(&sig, "env %s %d\n", e.Name, len(e.Vars))
 	}
+	for _, dir := range a.dirs {
+		name := ""
+		if l := a.levels[dir]; l != nil {
+			name = "\x00" + l.d.Name
+		}
+		fmt.Fprintf(&sig, "dir %s%s\n", dir, name)
+	}
 	if sig.String() == a.listed {
 		return
 	}
 	p := flintext.NewPatch().
 		Action("new", "plus", flintext.WhereTitle, "New Request").
+		Action("newcol", "folder", flintext.WhereTitle, "New Collection").
+		Action("newreq", "plus", flintext.WhereNode, "New Request").
+		Action("settings", "gear", flintext.WhereNode, "Settings").
 		Action("env", "gear", flintext.WhereTitle, "Switch Environment").
 		Action("refresh", "refresh", flintext.WhereTitle, "Refresh").
 		Action("send", "arrow-up", flintext.WhereNode, "Send").
@@ -57,7 +67,7 @@ func (a *app) showSidebar() {
 	switch {
 	case a.root == "":
 		p.Message("").State("empty", "Open a folder to keep requests in it, as files under .flint/api/.")
-	case len(a.entries) == 0 && len(a.envs) == 0:
+	case len(a.entries) == 0 && len(a.envs) == 0 && len(a.dirs) == 0:
 		p.Message("").State("empty", "No requests yet. A request is a plain text file under .flint/api/.", "new")
 	default:
 		if a.active != "" {
@@ -91,8 +101,30 @@ func (a *app) tree(p *flintext.Patch) {
 		}
 		addDir(parent)
 		order = append(order, dir)
-		kids[parent] = append(kids[parent], flintext.NewNode("d:"+dir, path.Base(dir)).WithKids(flintext.KidsOpen).
-			Icon("folder", ""))
+		n := flintext.NewNode("d:"+dir, path.Base(dir)).WithKids(flintext.KidsOpen).Icon("folder", "").
+			Inline("newreq", "settings").Context("folder")
+		if l := a.levels[dir]; l != nil {
+			// a folder with a collection (or folder) file: its name, and what its requests inherit
+			if l.d.Name != "" {
+				n = flintext.NewNode("d:"+dir, l.d.Name).WithKids(flintext.KidsOpen).
+					Inline("newreq", "settings").Context("folder")
+			}
+			var has []string
+			if l.d.Auth.Type != "" {
+				has = append(has, "auth")
+			}
+			if c := len((&Request{Headers: l.d.Headers}).HeaderList()); c > 0 {
+				has = append(has, plural(c, "header"))
+			}
+			if c := len(l.d.Vars()); c > 0 {
+				has = append(has, plural(c, "variable"))
+			}
+			n.Icon("folder", flintext.ViewAccent).Desc(strings.Join(has, ", ")).Tip(l.file)
+		}
+		kids[parent] = append(kids[parent], n)
+	}
+	for _, dir := range a.dirs { // a folder without requests is listed too
+		addDir(dir)
 	}
 	entries := append([]*entry(nil), a.entries...)
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].rel < entries[j].rel })
@@ -103,7 +135,7 @@ func (a *app) tree(p *flintext.Patch) {
 		}
 		addDir(dir)
 		n := flintext.NewNode("r:"+e.rel, e.name).Tip(e.path).Command("open_request", []byte(e.path)).
-			Inline("send", "text").Menu("send", "text")
+			Inline("send", "text").Context("request")
 		if e.bad != "" {
 			n.Desc(e.bad).Icon("dot", flintext.ViewError)
 		} else {
@@ -165,10 +197,37 @@ func (a *app) sidebarEvent(ev flintext.RetainedEvent) {
 	if a.builderEvent(ev) || ev.Kind != "action" {
 		return
 	}
-	id := string(ev.ID())
-	switch ev.Key {
+	a.rowAction(ev.Key, string(ev.ID()))
+}
+
+// rowAction is an action of the sidebar's title or of a row (id): a button on it, or an item of
+// its menu, which the manifest's [menu.view_item] lists (a row's menu is flint's to draw).
+func (a *app) rowAction(key, id string) {
+	switch key {
 	case "new":
-		a.askNewRequest()
+		a.askNewRequestIn("")
+	case "newcol":
+		a.askNewCollection()
+	case "newreq":
+		if dir, ok := strings.CutPrefix(id, "d:"); ok {
+			a.askNewRequestIn(dir)
+		}
+	case "newfolder":
+		if dir, ok := strings.CutPrefix(id, "d:"); ok {
+			a.askNewFolder(dir)
+		}
+	case "settings":
+		if dir, ok := strings.CutPrefix(id, "d:"); ok {
+			a.openSettings(dir)
+		}
+	case "rename":
+		a.askRename(id)
+	case "duplicate":
+		a.duplicate(id)
+	case "move":
+		a.askMove(id)
+	case "delete":
+		a.askDelete(id)
 	case "env":
 		a.askEnvironment()
 	case "refresh":

@@ -10,13 +10,27 @@ HTTP, GraphQL and gRPC.
 
 ![A gRPC call that streams: its messages as they come, and Cancel](docs/grpc.png)
 
+![A collection's settings: the auth, headers and variables its requests inherit](docs/collection.png)
+
 ## Features
 
-- **Requests are files.** One request a file under `.flint/api/`; folders are collections;
-  environments are files beside them. [docs/format.md](docs/format.md) describes them.
-- **Sidebar** (the API entry in the panel bar): collections and their requests with the method,
-  then the environments with the one in use checked. A click opens a request's tab or chooses an
-  environment; a row's buttons send the request or open its file as text.
+- **Requests are files.** One request a file under `.flint/api/`; environments are files beside
+  them. [docs/format.md](docs/format.md) describes them.
+- **Collections are stored in the project.** A folder with a `collection.api` file is a
+  collection of HTTP, GraphQL and gRPC requests side by side. The file has its name and
+  description and what its requests inherit: headers (a gRPC call's metadata), auth and
+  variables. A folder inside it may have a `folder.api` with the same. A request's own value
+  wins over its folder's, the folder's over the collection's; the environment's variables win
+  over both. The request's tab says what is inherited and from where ("X-Team: core · from
+  collection Billing"). A collection's settings open in a tab (**Settings** on its row), where
+  every change is written to its file.
+- **Sidebar** (the API entry in the panel bar): collections, folders and their requests with the
+  method, then the environments with the one in use checked. A click opens a request's tab or
+  chooses an environment; a row's buttons send the request or open its file as text. The header
+  has **New Request** (it asks for the kind: HTTP, GraphQL or gRPC) and **New Collection**; a
+  row's menu has **New Request…**, **New Folder…**, **Settings**, **Rename…**, **Duplicate**,
+  **Move to…** (a list of the folders) and **Delete…**, which asks first and deletes only files
+  under `.flint/api/`.
 - **A request's tab**: the method, the URL and **Send**, then Params, Headers, Body (JSON, text,
   form), Auth (none, bearer, basic) and Settings (name, timeout, redirects). Every change is
   written to the file at once; a file changed elsewhere (as text, by Git) shows in its tab.
@@ -105,6 +119,8 @@ the network (your requests), and your keychain for its own secrets.
 - A parameter or header cannot be switched off with a checkbox: a header line that starts with
   `#` is off, and a parameter is removed from the URL.
 - History is kept in memory, not in a file.
+- A request is moved with **Move to…**, not by dragging its row: flint's trees have no drag and
+  drop. A folder is not moved or duplicated from the sidebar.
 
 ## Develop
 
@@ -113,6 +129,7 @@ go vet ./... && go test ./...          # the file format, variables and sending 
 FLINT=/path/to/flint python3 tests/editor.py   # the extension in a headless flint
 FLINT=/path/to/flint python3 tests/graphql.py  # GraphQL and the Query Builder, the same way
 FLINT=/path/to/flint python3 tests/grpc.py     # gRPC, against tests/grpcserver
+FLINT=/path/to/flint python3 tests/stored.py   # collections: what is inherited, the sidebar's file operations
 sh tests/check.sh                      # the protocol's conformance checker
 ```
 
@@ -130,7 +147,9 @@ The source: `format.go` (the request file), `env.go` (environments and variables
 text to a tree and back), `gql_schema.go` (schemas from introspection and SDL), `gql_build.go` (ticks,
 variables and their values), `gql_ui.go` (the builder, schema loading, completion). gRPC:
 `grpc_proto.go` (a .proto file to descriptors), `grpc_call.go` (reflection and calls),
-`grpc_ui.go` (the tab, the services, the response).
+`grpc_ui.go` (the tab, the services, the response). Collections: `collection.go` (the
+collection file and what a request inherits), `collection_ui.go` (new, rename, duplicate, move,
+delete, and the settings tab).
 
 ## License
 
