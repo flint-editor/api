@@ -16,15 +16,16 @@ import (
 
 // tab is a request open in a form tab.
 type tab struct {
-	view    flintext.View
-	path    string
-	req     *Request
-	written string           // the file's text as this tab last read or wrote it
-	section string           // params, headers, body, auth or settings
-	seq     map[string]int64 // each field's count of the user's edits, to set its value
-	last    *exchange        // what the last Send came to
-	title   string
-	problem string // why the file cannot be read or written
+	view      flintext.View
+	path      string
+	req       *Request
+	written   string           // the file's text as this tab last read or wrote it
+	section   string           // params, headers, body, auth or settings
+	seq       map[string]int64 // each field's count of the user's edits, to set its value
+	last      *exchange        // what the last Send came to
+	title     string
+	problem   string   // why the file cannot be read or written
+	secTitles []string // the tabs' titles as last sent, in the sections' order
 
 	// a GraphQL request
 	doc        *Document // the query as it last parsed: what the builder works on
@@ -36,6 +37,45 @@ type tab struct {
 }
 
 type section struct{ key, title string }
+
+// the menu at the end of the tabs' row
+const (
+	moreTitle  = "More"
+	moreText   = "Open as Text"
+	moreCurl   = "Show as curl"
+	moreImport = "Import curl…"
+)
+
+var moreItems = []string{moreText, moreCurl, moreImport}
+
+// importCurl makes the tab's request what the curl command says (its name, notes and timeout
+// stay), writes the file and says what was read.
+func (a *app) importCurl(t *tab, text string) {
+	n, left, err := ParseCurl(text)
+	if err != nil {
+		a.ext.Toast("Import curl: " + err.Error())
+		a.showForm(t, "")
+		return
+	}
+	if t.req.Kind != KindHTTP {
+		a.ext.Toast("Import curl: this is not an HTTP request")
+		return
+	}
+	r := t.req
+	r.Method, r.URL, r.Headers, r.BodyType, r.Body, r.Auth, r.NoRedirects = n.Method, n.URL, n.Headers, n.BodyType, n.Body, n.Auth, n.NoRedirects
+	a.save(t)
+	if r.Body != "" {
+		t.section = "body"
+	} else {
+		t.section = "params"
+	}
+	a.showForm(t, "")
+	msg := "Imported from curl: " + r.Method + " " + r.URL
+	if len(left) > 0 {
+		msg += " · left out: " + strings.Join(left, ", ")
+	}
+	a.ext.Toast(msg)
+}
 
 var sections = []section{
 	{"params", "Params"}, {"headers", "Headers"}, {"body", "Body"}, {"auth", "Auth"}, {"settings", "Settings"},
@@ -125,7 +165,8 @@ func (a *app) showForm(t *tab, editing string) {
 	field := newField
 	sending := a.flights[t.path] != nil
 
-	url := val(field("url", "text", 1, 8, "URL"), r.URL).Placeholder("https://example.com/path?name=value, with {{variables}}")
+	// the first row has no labels above its fields, so Send sits level with them
+	url := val(field("url", "text", 1, 8, ""), r.URL).Placeholder("URL: https://example.com/path?name=value, with {{variables}}")
 	eff := a.effective(t.path, r) // with what its collection and folders give it
 	if miss := a.unresolved(eff); len(miss) > 0 {
 		url.Msg("warning", "No value for "+braces(miss)+": "+a.envName()+". Send will not send it.")
@@ -136,7 +177,7 @@ func (a *app) showForm(t *tab, editing string) {
 	}
 	url.Weight = 6
 	fields := []*formField{
-		val(field("method", "select", 1, 2, "Method"), r.Method).Options(methods...),
+		val(field("method", "select", 1, 2, ""), r.Method).Options(methods...),
 		url, a.envField(t), send,
 	}
 	secs := sections
@@ -151,8 +192,9 @@ func (a *app) showForm(t *tab, editing string) {
 		secs = grpcSections
 	}
 
+	tabbed := a.ext.Has(featureFormTabs)
 	info := a.rel(t.path) + " · a plain text file in the project"
-	if r.Kind != KindGRPC { // a gRPC tab has its method there, and the services under it
+	if r.Kind != KindGRPC && !tabbed { // a gRPC tab has its method there, and the services under it
 		fields = append(fields, field("info", "label", 2, 12, info))
 	}
 	if t.problem != "" {
@@ -163,6 +205,8 @@ func (a *app) showForm(t *tab, editing string) {
 	if t.doc != nil && t.doc.Op != nil {
 		counts["variables"] = len(t.doc.Op.Vars)
 	}
+	var titles []string
+	chosen := ""
 	for _, s := range secs {
 		title := s.title
 		if n := counts[s.key]; n > 0 {
@@ -181,12 +225,25 @@ func (a *app) showForm(t *tab, editing string) {
 				title += fmt.Sprintf(" +%d", n)
 			}
 		}
+		titles = append(titles, title)
 		if s.key == t.section {
-			title = "▸ " + title
+			chosen = title
 		}
-		fields = append(fields, field("sec."+s.key, "button", 4, 2, title))
+		if !tabbed {
+			if s.key == t.section {
+				title = "▸ " + title
+			}
+			fields = append(fields, field("sec."+s.key, "button", 4, 2, title))
+		}
 	}
-	fields = append(fields, field("text", "button", 4, 2, "Open as Text"))
+	if tabbed {
+		// a strip of tabs in place of the buttons, and the rest of what a request can do in a menu
+		t.secTitles = titles
+		fields = append(fields, field("sec", "tabs", 4, 10, "").Value(t.seq["sec"], chosen).Options(titles...),
+			field("more", "select", 4, 2, "").Value(t.seq["more"], moreTitle).Options(moreItems...))
+	} else {
+		fields = append(fields, field("text", "button", 4, 2, "Open as Text"))
+	}
 
 	switch t.section {
 	case "query", "variables":
@@ -287,7 +344,7 @@ func (a *app) showForm(t *tab, editing string) {
 	if vars := a.varsLine(eff); vars != "" {
 		fields = append(fields, field("vars", "label", 190, 12, vars))
 	}
-	status := "Not sent yet. The response shows in the Response view."
+	status := "Not sent yet. The response shows in the Response view, under the editor."
 	sev := ""
 	switch {
 	case sending && r.Kind == KindGRPC:
@@ -390,6 +447,36 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 		v := string(ev.Body)
 		r := t.req
 		switch ev.Key {
+		case "sec":
+			// the tab chosen, by its title as it was sent (a title carries a count, so it changes)
+			secs := sections
+			if r.Kind == KindGraphQL {
+				secs = gqlSections
+			}
+			if r.Kind == KindGRPC {
+				secs = grpcSections
+			}
+			for i, title := range t.secTitles {
+				if title == v && i < len(secs) {
+					t.section = secs[i].key
+				}
+			}
+			a.showForm(t, "")
+			return
+		case "more":
+			switch v {
+			case moreText:
+				a.ext.Open(t.path, flintext.Pos{})
+			case moreCurl:
+				a.send(t.path, t.req, true)
+			case moreImport:
+				if s := a.ask("curl", flintext.QuickInput("Import curl").Placeholder("curl -X POST https://example.com/users -H 'Accept: application/json' -d '{…}'").
+					Prompt("Paste a curl command: its method, URL, headers, body and auth replace this request's")); s != nil {
+					s.view = t.view
+				}
+			}
+			a.showForm(t, "") // the menu shows its title again
+			return
 		case "env":
 			// the environment is the project's, not the request's: nothing to write to the file
 			if v == noEnvironment {
@@ -416,6 +503,10 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 		case "proto":
 			r.ProtoFile = oneLine(v)
 		case "url":
+			if r.Kind == KindHTTP && isCurl(v) { // a curl command pasted into the URL: the request is what it says
+				a.importCurl(t, v)
+				return
+			}
 			r.URL = oneLine(v)
 		case "params":
 			r.URL = WithQueryLines(r.URL, v)
@@ -515,7 +606,7 @@ func (a *app) envField(t *tab) *formField {
 	if v == "" {
 		v = noEnvironment
 	}
-	return newField("env", "select", 1, 2, "Environment").Value(t.seq["env"], v).Options(opts...)
+	return newField("env", "select", 1, 2, "").Value(t.seq["env"], v).Options(opts...)
 }
 
 // showStatus keeps the status bar's item: the environment in use, shown while a request's tab or

@@ -174,6 +174,14 @@ class Harness(unittest.TestCase):
     def click(self, line):
         return 'click %d %d' % self.xy(line)
 
+    @staticmethod
+    def tab(line, n):
+        """A click on tab n (from 0) of a tabs field, by the x and width print-form gives each."""
+        x, w = map(int, line.split(' tabs=')[1].split(' ')[0].split(',')[n].split(':'))
+        y = int(line.split(' at=')[1].split(' ')[0].split(',')[1])
+        h = int(line.split(' size=')[1].split(' ')[0].split('x')[1])
+        return 'click %d %d' % (x + min(w, 16) // 2, y + h // 2)  # its start: a title may have grown since
+
     def choose(self, line, n):
         """Clicks that open a select and take its option n (from 0)."""
         x, y = map(int, line.split(' at=')[1].split(' ')[0].split(','))
@@ -217,15 +225,48 @@ class Editor(Harness):
 
     def test_a_request_opens_in_a_tab_of_fields(self):
         view, f = self.form()
-        self.assertEqual(list(f)[:10], ['method', 'url', 'env', 'send', 'info', 'sec.params', 'sec.headers', 'sec.body', 'sec.auth', 'sec.settings'])
+        self.assertEqual(list(f)[:6], ['method', 'url', 'env', 'send', 'sec', 'more'])
         self.assertTrue(f['method'].endswith(' value=GET'), f['method'])
         self.assertTrue(f['url'].endswith(' value={{base}}/v2/users/{{id}}?expand=team'), f['url'])
         self.assertNotIn('msg=', f['url'])
         self.assertTrue(f['params'].endswith(' value=expand=team'), f['params'])
         # the Headers part
-        _, f = self.form(self.click(f['sec.headers']), 'wait 200')
+        _, f = self.form(self.tab(f['sec'], 1), 'wait 200')
         self.assertTrue(f['headers'].endswith(' value=Accept: application/json'), f['headers'])
         self.assertNotIn('params', f)
+
+    def test_a_send_is_listed_in_the_history_and_opens_in_a_tab(self):
+        view, f = self.form()
+        out = self.run_editor([*self.open_tab(), self.click(f['send']), 'wait 1500', 'print-view requests', 'echo --',
+                               'cmd-args api.open_history 1', 'wait 600', 'print-views'])
+        rows, views = out[:out.index('--')], out[out.index('--') + 1:]
+        self.assertTrue(any('id=hist label=History desc=1 send' in l for l in rows), rows)
+        sent = [l for l in rows if 'id=h:1 ' in l]
+        self.assertEqual(len(sent), 1, rows)
+        self.assertIn('label=GET get user desc=200 ', sent[0])
+        # the send opens in a tab of its own, a doc view beside the request's
+        docs = [l for l in views if ' kind=doc ' in l and 'name=response' not in l]
+        self.assertEqual(len(docs), 1, views)
+        self.assertIn('title=get user ', docs[0])
+
+    def test_a_curl_command_pasted_into_the_url_fills_the_request(self):
+        curl = self.work / 'curl.txt'
+        curl.write_text("curl -X POST '%s/v2/users?team=core' -H 'Accept: text/plain' "
+                        "-H 'Authorization: Bearer tok' -d '{\"name\":\"Ada\"}'" % self.base, encoding='utf-8')
+        view, f = self.form()
+        x, y = self.xy(f['url'])
+        out = self.run_editor([f'open {curl}', 'key ctrl+a', 'key ctrl+c', *self.open_tab(), f'click {x} {y}', 'key ctrl+a',
+                               'key ctrl+v', 'wait 600', *self.shot('curl.ppm'), f'print-form {view}', self.click(f['send']), 'wait 1200'])
+        g = {l.split(' ')[1]: l for l in out if l.startswith('field ')}
+        self.assertTrue(g['method'].endswith(' value=POST'), g['method'])
+        self.assertTrue(g['url'].endswith(f' value={self.base}/v2/users?team=core'), g['url'])
+        self.assertIn(' value=Body · json', g['sec'])
+        text = self.get_user.read_text()
+        self.assertIn(f'POST {self.base}/v2/users?team=core\n', text)
+        self.assertIn('# @auth bearer tok\n', text)
+        self.assertIn('Accept: text/plain\n', text)
+        self.assertEqual([(s['method'], s['path'], s['auth'], s['accept'], json.loads(s['body'])) for s in Server.seen],
+                         [('POST', '/v2/users?team=core', 'Bearer tok', 'text/plain', {'name': 'Ada'})])
 
     def test_send_fills_the_variables_and_shows_the_response(self):
         view, f = self.form()
@@ -236,7 +277,7 @@ class Editor(Harness):
         self.assertEqual((seen['method'], seen['path'], seen['auth'], seen['accept']),
                          ('GET', '/v2/users/42?expand=team', 'Bearer abc', 'application/json'))
         # the Response view came on screen with the response
-        self.assertTrue(any('kind=doc place=side name=response' in l and 'visible=1' in l for l in out), out)
+        self.assertTrue(any('kind=doc place=panel name=response' in l and 'visible=1' in l for l in out), out)
         text = self.doc_text(out)
         for want in ('get user', '200 OK', ' ms', ' B', f'GET {self.base}/v2/users/42?expand=team', '"name": "Mira Okafor"',
                      '"team": {', 'link 0 api:headers', 'link 1 api:raw'):

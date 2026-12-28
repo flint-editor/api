@@ -22,6 +22,7 @@ type exchange struct {
 	resp  *Response
 	err   error
 	kind  string // the request's kind (KindHTTP, KindGraphQL)
+	id    int    // its number among the sends of this session (the sidebar's History)
 	curl  bool   // nothing was sent: the request as it would be, and as a curl command
 }
 
@@ -139,6 +140,9 @@ func render(x *exchange, part string, history []*exchange) string {
 	parts := []struct{ key, title string }{
 		{"body", "Body"}, {"headers", fmt.Sprintf("Headers (%d)", len(r.Header))}, {"raw", "Raw"},
 		{"request", "Request"}, {"history", fmt.Sprintf("History (%d)", len(history))},
+	}
+	if history == nil { // a past send in a tab of its own: it is one of the History's
+		parts = parts[:4]
 	}
 	if r.GRPC {
 		parts[0].title = fmt.Sprintf("Messages (%d)", len(r.Messages))

@@ -172,6 +172,10 @@ func (a *app) QuickEvent(ext *flintext.Ext, ev flintext.QuickEvent) {
 		}
 	case "environment":
 		a.newEnvironment(text)
+	case "curl":
+		if t := a.tabs[s.view]; t != nil {
+			a.importCurl(t, text)
+		}
 	case "use":
 		switch {
 		case id == "new":

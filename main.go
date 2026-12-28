@@ -69,6 +69,9 @@ type app struct {
 	envSig             string                    // the environments as the tabs last showed them
 	tabKey, statusText string                    // the context key and the status item as they were last sent
 	hist               map[string][]*exchange    // newest first
+	all                []*exchange               // every request's sends, newest first: the sidebar's History
+	sent               int                       // sends so far: an exchange's id
+	histTabs           map[flintext.View]*histTab
 	shown              *exchange
 	part               string
 
@@ -79,11 +82,11 @@ type app struct {
 
 func main() {
 	a := &app{tabs: map[flintext.View]*tab{}, docs: map[flintext.Doc]string{}, flights: map[string]*flight{}, schemas: map[string]*schemaEntry{}, grpc: map[string]*grpcEntry{}, colTabs: map[flintext.View]*colTab{},
-		hist: map[string][]*exchange{}, part: "body"}
+		hist: map[string][]*exchange{}, part: "body", histTabs: map[flintext.View]*histTab{}}
 	err := flintext.RunWith([]string{flintext.FeatureCommandArgs, flintext.FeatureViewTree, flintext.FeatureViewForm,
 		flintext.FeatureViewDoc, flintext.FeatureQuickInput, flintext.FeatureNotify, flintext.FeatureProgress,
 		flintext.FeatureSecrets, flintext.FeatureCodeLens, flintext.FeatureWorkspaceWatch, flintext.FeatureComplete,
-		flintext.FeatureStatusItems, flintext.FeatureContextKeys}, a)
+		flintext.FeatureStatusItems, flintext.FeatureContextKeys, featureFormTabs}, a)
 	if err != nil {
 		os.Exit(1)
 	}
@@ -154,6 +157,8 @@ func (a *app) Invoke(ext *flintext.Ext, inv flintext.Invocation) {
 		a.useEnvironment(arg)
 	case "set_secret":
 		a.askSecret()
+	case "open_history":
+		a.openHistory(atoi(arg))
 	case "open_request":
 		if arg == "" {
 			arg = a.docs[inv.Doc]
@@ -756,6 +761,14 @@ func (a *app) finish(x *exchange, fl *flight, curl bool) {
 			h = h[:maxHistory]
 		}
 		a.hist[x.path] = h
+		a.sent++
+		x.id = a.sent
+		a.all = append([]*exchange{x}, a.all...)
+		if len(a.all) > maxAllHistory {
+			a.all = a.all[:maxAllHistory]
+		}
+		a.listed = ""
+		a.showSidebar()
 	}
 	if _, ok := x.err.(*missingError); ok || x.err != nil && (x.err.Error() == "cancelled" || strings.HasPrefix(x.err.Error(), "not sent: ")) {
 		if !shownIn {
@@ -839,6 +852,8 @@ func (a *app) ViewEvent(ext *flintext.Ext, view flintext.View, ev flintext.Retai
 	default:
 		if t := a.tabs[view]; t != nil {
 			a.formEvent(t, ev)
+		} else if h := a.histTabs[view]; h != nil {
+			a.histEvent(view, h, ev)
 		} else if t := a.colTabs[view]; t != nil {
 			a.settingsEvent(t, ev)
 		}

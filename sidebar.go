@@ -181,6 +181,11 @@ func (a *app) tree(p *flintext.Patch) {
 			Command("use_environment", []byte("-")))
 	}
 	root := append(kids[""], flintext.NewNode("envs", "Environments").WithKids(flintext.KidsOpen).Icon("gear", ""))
+	hist := a.historyNodes()
+	if len(hist) > 0 {
+		root = append(root, flintext.NewNode("hist", "History").WithKids(flintext.KidsOpen).Icon("list", "").
+			Desc(plural(len(hist), "send")))
+	}
 	if b := a.builderNode(); b != nil {
 		// the builder of the GraphQL request on screen comes first: it is what is being worked on
 		root = append([]*flintext.Node{b}, root...)
@@ -191,6 +196,9 @@ func (a *app) tree(p *flintext.Patch) {
 		p.Kids([]byte("d:"+dir), kids[dir], false)
 	}
 	p.Kids([]byte("envs"), envs, false)
+	if len(hist) > 0 {
+		p.Kids([]byte("hist"), hist, false)
+	}
 }
 
 func (a *app) sidebarEvent(ev flintext.RetainedEvent) {

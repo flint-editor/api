@@ -158,7 +158,7 @@ class Builder(Harness):
         self.team.write_text(HEAD.replace('# @auth', '# @schema schema.graphql\n# @auth') + '\n' + QUERY)
         acts = self.open_tab(self.team)
         _, send = self.fields(acts)
-        acts += [self.click(send['sec.variables']), 'wait 300']
+        acts += [self.tab(send['sec'], 1), 'wait 300']
         _, f = self.fields(acts)
         self.assertIn(' type=select ', f['var.status'], 'an enum is picked from its values')
         self.run_editor([*acts, self.click(f['var.id']), 'type {{id}}', self.click(f['var.first']), 'type 5', 'key Tab', 'wait 500'])
