@@ -46,7 +46,12 @@ HTTP, GraphQL and gRPC.
   last 50), newest first. A row opens that response in a tab of its own.
 - **The request's tab**: the method, the URL, the environment and Send on one row; a strip of
   tabs chooses the part shown (Params, Headers, Body, Auth, Settings), and **More** has Open as
-  Text and Show as curl. On a flint without the `form-tabs` feature the parts are buttons.
+  Text, Show as curl and Import curl. On a flint without the `form-tabs` feature the parts are
+  buttons.
+- **A curl command fills the request**: paste one into the URL field of an HTTP request (or give
+  it to More > Import curl) and its method, URL, headers, body and auth become the request's. A
+  bearer Authorization header becomes the request's auth; options that do not change what is
+  sent (`-s`, `-o`, `--compressed`) are left out; a multipart form (`-F`) is named as left out.
 - **Environments and variables**: `{{name}}` in the URL or address, headers or metadata, body,
   auth, a GraphQL request's variables and a gRPC message is filled from the environment in use. A request with a variable that has
   no value says so and is not sent.

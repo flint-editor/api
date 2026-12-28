@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -188,12 +189,12 @@ func TestInheritanceIsTheSameForEveryKind(t *testing.T) {
 }
 
 func TestNothingOutsideTheFolderIsNamed(t *testing.T) {
-	a := &app{root: "/p/.flint/api"}
+	a := &app{root: filepath.FromSlash("/p/.flint/api")}
 	for rel, want := range map[string]string{
 		"billing/x.http": "/p/.flint/api/billing/x.http", "billing": "/p/.flint/api/billing",
 		"": "", ".": "", "..": "", "../x": "", "billing/../../x": "", "environments": "", "environments/local.env": "", "/": "",
 	} {
-		if got := a.abs(rel); got != want {
+		if got := a.abs(rel); got != filepath.FromSlash(want) {
 			t.Errorf("abs(%q) = %q, want %q", rel, got, want)
 		}
 	}

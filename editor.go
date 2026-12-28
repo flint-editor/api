@@ -40,12 +40,42 @@ type section struct{ key, title string }
 
 // the menu at the end of the tabs' row
 const (
-	moreTitle = "More"
-	moreText  = "Open as Text"
-	moreCurl  = "Show as curl"
+	moreTitle  = "More"
+	moreText   = "Open as Text"
+	moreCurl   = "Show as curl"
+	moreImport = "Import curl…"
 )
 
-var moreItems = []string{moreText, moreCurl}
+var moreItems = []string{moreText, moreCurl, moreImport}
+
+// importCurl makes the tab's request what the curl command says (its name, notes and timeout
+// stay), writes the file and says what was read.
+func (a *app) importCurl(t *tab, text string) {
+	n, left, err := ParseCurl(text)
+	if err != nil {
+		a.ext.Toast("Import curl: " + err.Error())
+		a.showForm(t, "")
+		return
+	}
+	if t.req.Kind != KindHTTP {
+		a.ext.Toast("Import curl: this is not an HTTP request")
+		return
+	}
+	r := t.req
+	r.Method, r.URL, r.Headers, r.BodyType, r.Body, r.Auth, r.NoRedirects = n.Method, n.URL, n.Headers, n.BodyType, n.Body, n.Auth, n.NoRedirects
+	a.save(t)
+	if r.Body != "" {
+		t.section = "body"
+	} else {
+		t.section = "params"
+	}
+	a.showForm(t, "")
+	msg := "Imported from curl: " + r.Method + " " + r.URL
+	if len(left) > 0 {
+		msg += " · left out: " + strings.Join(left, ", ")
+	}
+	a.ext.Toast(msg)
+}
 
 var sections = []section{
 	{"params", "Params"}, {"headers", "Headers"}, {"body", "Body"}, {"auth", "Auth"}, {"settings", "Settings"},
@@ -439,6 +469,11 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 				a.ext.Open(t.path, flintext.Pos{})
 			case moreCurl:
 				a.send(t.path, t.req, true)
+			case moreImport:
+				if s := a.ask("curl", flintext.QuickInput("Import curl").Placeholder("curl -X POST https://example.com/users -H 'Accept: application/json' -d '{…}'").
+					Prompt("Paste a curl command: its method, URL, headers, body and auth replace this request's")); s != nil {
+					s.view = t.view
+				}
 			}
 			a.showForm(t, "") // the menu shows its title again
 			return
@@ -468,6 +503,10 @@ func (a *app) formEvent(t *tab, ev flintext.RetainedEvent) {
 		case "proto":
 			r.ProtoFile = oneLine(v)
 		case "url":
+			if r.Kind == KindHTTP && isCurl(v) { // a curl command pasted into the URL: the request is what it says
+				a.importCurl(t, v)
+				return
+			}
 			r.URL = oneLine(v)
 		case "params":
 			r.URL = WithQueryLines(r.URL, v)

@@ -249,6 +249,25 @@ class Editor(Harness):
         self.assertEqual(len(docs), 1, views)
         self.assertIn('title=get user ', docs[0])
 
+    def test_a_curl_command_pasted_into_the_url_fills_the_request(self):
+        curl = self.work / 'curl.txt'
+        curl.write_text("curl -X POST '%s/v2/users?team=core' -H 'Accept: text/plain' "
+                        "-H 'Authorization: Bearer tok' -d '{\"name\":\"Ada\"}'" % self.base, encoding='utf-8')
+        view, f = self.form()
+        x, y = self.xy(f['url'])
+        out = self.run_editor([f'open {curl}', 'key ctrl+a', 'key ctrl+c', *self.open_tab(), f'click {x} {y}', 'key ctrl+a',
+                               'key ctrl+v', 'wait 600', *self.shot('curl.ppm'), f'print-form {view}', self.click(f['send']), 'wait 1200'])
+        g = {l.split(' ')[1]: l for l in out if l.startswith('field ')}
+        self.assertTrue(g['method'].endswith(' value=POST'), g['method'])
+        self.assertTrue(g['url'].endswith(f' value={self.base}/v2/users?team=core'), g['url'])
+        self.assertIn(' value=Body · json', g['sec'])
+        text = self.get_user.read_text()
+        self.assertIn(f'POST {self.base}/v2/users?team=core\n', text)
+        self.assertIn('# @auth bearer tok\n', text)
+        self.assertIn('Accept: text/plain\n', text)
+        self.assertEqual([(s['method'], s['path'], s['auth'], s['accept'], json.loads(s['body'])) for s in Server.seen],
+                         [('POST', '/v2/users?team=core', 'Bearer tok', 'text/plain', {'name': 'Ada'})])
+
     def test_send_fills_the_variables_and_shows_the_response(self):
         view, f = self.form()
         out = self.run_editor([*self.open_tab(), *self.shot('request.ppm'), self.click(f['send']), 'wait 1500',
