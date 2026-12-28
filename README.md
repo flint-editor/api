@@ -39,9 +39,14 @@ HTTP, GraphQL and gRPC.
 - **Sending**: the extension sends the request itself. Progress shows in the status bar with
   Cancel (Send again cancels too); a timeout (30 s, or the request's own); redirects are followed
   and listed.
-- **The Response view** (beside the editor): the status, time and size, then **Body** (JSON
+- **The Response view** (in the panel under the editor): the status, time and size, then **Body** (JSON
   indented and colored), **Headers**, **Raw**, **Request** (what was sent, and the same as a curl
   command) and **History** (the last 10 responses of the request, while flint runs).
+- **History** in the sidebar, under the environments: every request's sends while flint runs (the
+  last 50), newest first. A row opens that response in a tab of its own.
+- **The request's tab**: the method, the URL, the environment and Send on one row; a strip of
+  tabs chooses the part shown (Params, Headers, Body, Auth, Settings), and **More** has Open as
+  Text and Show as curl. On a flint without the `form-tabs` feature the parts are buttons.
 - **Environments and variables**: `{{name}}` in the URL or address, headers or metadata, body,
   auth, a GraphQL request's variables and a gRPC message is filled from the environment in use. A request with a variable that has
   no value says so and is not sent.

@@ -192,12 +192,12 @@ func (a *app) grpcTop(t *tab, val func(*formField, string) *formField, send *for
 	for i, tt := range tlsTitles {
 		titles[i] = tt.title
 	}
-	addr := val(newField("url", "text", 1, 6, "Address"), r.URL).Placeholder("host:port, with {{variables}}")
+	addr := val(newField("url", "text", 1, 6, ""), r.URL).Placeholder("Address: host:port, with {{variables}}")
 	if miss := a.unresolved(a.effective(t.path, r)); len(miss) > 0 {
 		addr.Msg("warning", "No value for "+braces(miss)+": "+a.envName()+". Send will not send it.")
 	}
 	fields := []*formField{
-		val(newField("tls", "select", 1, 2, "Security"), tlsTitle(r.TLS)).Options(titles...),
+		val(newField("tls", "select", 1, 2, ""), tlsTitle(r.TLS)).Options(titles...),
 		addr, a.envField(t), send,
 	}
 	files, info := a.grpcKnown(t.path, r)

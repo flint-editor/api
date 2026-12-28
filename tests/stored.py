@@ -67,12 +67,12 @@ class Collections(Harness):
         (self.api / 'users/collection.api').write_text('### Users\n# @auth bearer {{token}}\n\n[headers]\nX-Team: core\nAccept: text/plain\n')
         self.get_user.write_text('### get user\nGET {{base}}/v2/users/{{id}}\nAccept: application/json\n')
         view, f = self.form()
-        heads = [self.click(f['sec.headers']), 'wait 300']
+        heads = [self.tab(f['sec'], 1), 'wait 300']
         out = self.run_editor([*self.open_tab(), *heads, *self.shot('collection-inherited.ppm'), f'print-form {view}'])
         keys = [l.split(' ')[1] for l in out if l.startswith('field ')]
         # one line for the header that comes from the collection (Accept is the request's own), and what to do about it
         self.assertEqual([k for k in keys if k.startswith('inherited')], ['inherited6', 'inheritedhint'])
-        auth = [self.click(f['sec.auth']), 'wait 300']
+        auth = [self.tab(f['sec'], 3), 'wait 300']
         out = self.run_editor([*self.open_tab(), *auth, f'print-form {view}'])
         g = {l.split(' ')[1]: l for l in out if l.startswith('field ')}
         self.assertIn(' value=inherit', g['authtype'])
